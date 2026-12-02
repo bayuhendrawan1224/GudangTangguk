@@ -1,0 +1,200 @@
+import React, { useState } from 'react';
+import { ArrowLeft, Heart, Minus, Plus, ShoppingCart, Check, MessageCircle } from 'lucide-react';
+import { Product } from '../../types';
+import { formatRupiah } from '../../utils/format';
+
+interface ProductDetailScreenProps {
+  product: Product;
+  isFavorite: boolean;
+  onToggleFavorite: (productId: string) => void;
+  onBack: () => void;
+  onAddToCart: (product: Product, variantLabel: string, unitPrice: number, quantity: number) => void;
+  onBuyNow: (product: Product, variantLabel: string, unitPrice: number, quantity: number) => void;
+  onChatOwner: () => void;
+}
+
+export const ProductDetailScreen: React.FC<ProductDetailScreenProps> = ({
+  product,
+  isFavorite,
+  onToggleFavorite,
+  onBack,
+  onAddToCart,
+  onBuyNow,
+  onChatOwner,
+}) => {
+  const [selectedVariantIdx, setSelectedVariantIdx] = useState(0);
+  const [quantity, setQuantity] = useState(1);
+
+  const activeVariant = product.variants[selectedVariantIdx] ?? {
+    label: product.sizeSpec,
+    sizeSpec: product.sizeSpec,
+    priceDelta: 0,
+  };
+
+  const unitPrice = product.price + activeVariant.priceDelta;
+
+  return (
+    <div className="flex-1 flex flex-col bg-[#F4F9F4] min-h-full">
+      {/* Curved Green Backdrop with Circular Photo */}
+      <div className="relative pb-16">
+        <div className="bg-pakujang-header h-44 rounded-b-[44px] px-5 pt-5 flex items-start justify-between text-white">
+          <button
+            onClick={onBack}
+            className="w-10 h-10 rounded-full bg-white text-emerald-900 flex items-center justify-center shadow-md hover:scale-105 transition"
+            aria-label="Kembali"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+
+          <span className="text-xs font-bold bg-white/15 border border-white/25 px-3 py-1.5 rounded-full mt-1">
+            {product.category}
+          </span>
+
+          <button
+            onClick={() => onToggleFavorite(product.id)}
+            className="w-10 h-10 rounded-full bg-white text-emerald-900 flex items-center justify-center shadow-md hover:scale-105 transition"
+            aria-label="Favorit"
+          >
+            <Heart
+              className={`w-5 h-5 ${
+                isFavorite ? 'fill-red-500 text-red-500' : 'text-slate-600'
+              }`}
+            />
+          </button>
+        </div>
+
+        {/* Centered Circular Product Photo */}
+        <div className="absolute left-1/2 -translate-x-1/2 bottom-0 w-44 h-44 rounded-full bg-white p-2 shadow-xl border-4 border-white">
+          <img
+            src={product.image}
+            alt={product.name}
+            className="w-full h-full object-cover rounded-full"
+          />
+        </div>
+      </div>
+
+      {/* Product Info */}
+      <div className="px-5 pt-4 pb-28 space-y-4 flex-1">
+        <div className="flex items-center justify-between">
+          <button onClick={onChatOwner} className="inline-flex items-center gap-1.5 bg-emerald-100 text-emerald-900 px-3 py-1.5 rounded-full text-xs font-bold">
+            <MessageCircle className="w-3.5 h-3.5" />
+            Chat Pemilik
+          </button>
+          <span className="text-xs font-bold text-emerald-700">Stok: {product.stock} unit</span>
+        </div>
+
+        <div className="flex items-start justify-between gap-3">
+          <h1 className="text-xl font-extrabold text-[#1E293B] leading-snug flex-1">
+            {product.name}
+          </h1>
+          <div className="bg-pakujang-btn text-white font-extrabold text-sm px-3.5 py-2 rounded-2xl shadow-sm shrink-0">
+            {formatRupiah(unitPrice)}
+          </div>
+        </div>
+
+        {/* Quantity Stepper */}
+        <div className="bg-white rounded-2xl p-3.5 card-shadow flex items-center justify-between">
+          <span className="text-xs font-bold text-slate-700">Jumlah Pembelian</span>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+              className="w-8 h-8 rounded-xl bg-[#F4F9F4] border border-emerald-200 text-emerald-800 flex items-center justify-center font-bold hover:bg-emerald-100"
+            >
+              <Minus className="w-4 h-4" />
+            </button>
+            <span className="text-sm font-extrabold text-[#1E293B] w-6 text-center">
+              {quantity}
+            </span>
+            <button
+              onClick={() => setQuantity((q) => Math.min(product.stock, q + 1))}
+              className="w-8 h-8 rounded-xl bg-pakujang-btn text-white flex items-center justify-center font-bold shadow-sm"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Variant Selector */}
+        <div>
+          <h2 className="text-xs font-extrabold text-slate-700 uppercase tracking-wide mb-2">
+            Pilih Ukuran / Varian
+          </h2>
+          <div className="grid grid-cols-3 gap-2">
+            {product.variants.map((v, idx) => {
+              const selected = idx === selectedVariantIdx;
+              return (
+                <button
+                  key={v.label}
+                  onClick={() => setSelectedVariantIdx(idx)}
+                  className={`p-2 rounded-2xl border text-left transition relative ${
+                    selected
+                      ? 'bg-emerald-50 border-emerald-600 shadow-sm'
+                      : 'bg-white border-slate-200 hover:border-emerald-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 mb-1">
+                    <img
+                      src={product.image}
+                      alt={v.label}
+                      className="w-7 h-7 rounded-lg object-cover border border-emerald-100"
+                    />
+                    {selected && (
+                      <span className="w-4 h-4 rounded-full bg-emerald-600 text-white flex items-center justify-center ml-auto">
+                        <Check className="w-2.5 h-2.5" />
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11px] font-bold text-[#1E293B] leading-tight">
+                    {v.label}
+                  </div>
+                  <div className="text-[10px] font-semibold text-emerald-700 mt-0.5">
+                    {formatRupiah(product.price + v.priceDelta)}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Detailed Specifications */}
+        <div className="bg-white rounded-[20px] p-4 card-shadow space-y-2.5">
+          <h2 className="text-xs font-extrabold text-slate-800 uppercase tracking-wide">
+            Spesifikasi Produk
+          </h2>
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <div className="bg-[#F4F9F4] rounded-xl p-2.5">
+              <div className="text-[10px] text-slate-500">Ukuran</div>
+              <div className="font-bold text-slate-800 mt-0.5">{activeVariant.sizeSpec}</div>
+            </div>
+            <div className="bg-[#F4F9F4] rounded-xl p-2.5">
+              <div className="text-[10px] text-slate-500">Mata Jaring / Mesh</div>
+              <div className="font-bold text-slate-800 mt-0.5">{product.meshSpec}</div>
+            </div>
+          </div>
+          <div className="bg-[#F4F9F4] rounded-xl p-2.5 text-xs">
+            <div className="text-[10px] text-slate-500">Bahan & Konstruksi</div>
+            <div className="font-bold text-slate-800 mt-0.5">{product.material}</div>
+          </div>
+          <p className="text-xs text-slate-600 leading-relaxed pt-1">{product.description}</p>
+        </div>
+      </div>
+
+      {/* Sticky Bottom Action Bar */}
+      <div className="sticky bottom-0 z-20 bg-white/95 backdrop-blur-md border-t border-emerald-100 px-5 py-3.5 flex items-center gap-3 shadow-[0_-6px_20px_rgba(20,83,45,0.08)]">
+        <button
+          onClick={() => onAddToCart(product, activeVariant.label, unitPrice, quantity)}
+          className="flex-1 py-3.5 rounded-2xl border-2 border-emerald-700 text-emerald-800 font-bold text-xs flex items-center justify-center gap-1.5 hover:bg-emerald-50 active:scale-[0.99] transition"
+        >
+          <ShoppingCart className="w-4 h-4" />
+          Tambah ke Keranjang
+        </button>
+        <button
+          onClick={() => onBuyNow(product, activeVariant.label, unitPrice, quantity)}
+          className="flex-1 py-3.5 rounded-2xl bg-pakujang-btn text-white font-bold text-xs shadow-lg active:scale-[0.99] transition"
+        >
+          Beli Sekarang
+        </button>
+      </div>
+    </div>
+  );
+};
