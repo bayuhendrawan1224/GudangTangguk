@@ -5,8 +5,7 @@ export type Category =
   | 'Tangguk'
   | 'Tangguk Aquarium'
   | 'Keranjang Ikan'
-  | 'Kerontong'
-  | 'Jaring';
+  | 'Kerontong';
 
 export interface ProductVariant {
   label: string;
@@ -31,6 +30,18 @@ export interface Product {
   rating: number;
   soldCount: number;
   unit?: 'Gulung' | 'Meter' | 'Kilo' | 'Rol' | 'Unit';
+  shapes?: string[];
+  colors?: string[];
+  meshOptions?: string[];
+  saleUnit?: string;
+  packCount?: number;
+  priceM?: number;
+  priceL?: number;
+  priceXL?: number;
+  priceK2?: number;
+  priceK3?: number;
+  priceK4?: number;
+  priceK5?: number;
   agentPrice?: number;
   storePrice?: number;
   retailPrice?: number;
@@ -50,8 +61,12 @@ export type OrderStatus =
   | 'Sampai';
 
 export type ShippingMethod = 'Jemput Sendiri' | 'Antar Lokal' | 'Kargo Luar Kota';
-export type PaymentMethod = 'QRIS' | 'Bank BCA' | 'COD';
-export type PaymentStatus = 'Belum Bayar' | 'Sudah Bayar' | 'Bayar di Tempat';
+export type PaymentMethod = 'Bank BRI' | 'COD';
+export type PaymentStatus =
+  | 'Belum Bayar'
+  | 'Menunggu Verifikasi'
+  | 'Sudah Bayar'
+  | 'Bayar di Tempat';
 
 export type DestinationCity =
   | 'Pekanbaru'
@@ -77,6 +92,7 @@ export interface ReturnRequest {
   courierPhone?: string;
   courierMethod?: string;
   resolutionNote?: string;
+  resolvedAt?: string;
 }
 
 export interface OrderItem {
@@ -93,6 +109,7 @@ export interface Order {
   buyerId: string;
   buyerContact: string;
   createdAt: string;
+  createdAtIso?: string;
   buyerName: string;
   buyerPhone: string;
   address: string;
@@ -101,7 +118,9 @@ export interface Order {
   paymentMethod: PaymentMethod;
   paymentStatus: PaymentStatus;
   paymentDeadline?: string;
+  paymentProofSubmittedAt?: string;
   paymentVerifiedAt?: string;
+  paymentProofImage?: string;
   transactionRef?: string;
   buyerSharelock?: string;
   items: OrderItem[];
@@ -115,9 +134,11 @@ export interface Order {
   estimatedTime?: string;
   returnRequest?: ReturnRequest;
   cancelled?: boolean;
+  cancelledAt?: number;
   cancellationReason?: string;
   deliveredAt?: number;
   hiddenFromTracking?: boolean;
+  hiddenFromOwner?: boolean;
 }
 
 export interface UserAccount {
@@ -162,4 +183,7 @@ export interface AppNotification {
   message: string;
   time: string;
   read: boolean;
+  createdAt?: number;
+  orderId?: string;
+  target?: 'buyer-orders' | 'owner-orders' | 'owner-returns';
 }

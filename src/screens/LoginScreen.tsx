@@ -16,120 +16,104 @@ import {
 import { BrandLogo } from '../components/BrandLogo';
 import { DESTINATION_CITIES } from '../data/initialData';
 import { DestinationCity, UserAccount, UserRole } from '../types';
-import { makeBuyerId } from '../utils/storage';
+import { registerBuyerWithSupabase, signInToSupabase } from '../utils/supabase';
 
 interface LoginScreenProps {
-  onLogin: (account: UserAccount) => void;
-  registeredBuyers: Array<{ account: UserAccount; password: string }>;
-  onRegisterBuyer: (account: UserAccount, password: string) => void;
-  onResetData?: () => void;
+  onLogin: (account: UserAccount) => void | Promise<void>;
+  backendMessage?: string;
+  isBackendOffline?: boolean;
+  onRetryBackend?: () => void | Promise<void>;
 }
 
 type AuthView = 'login' | 'register' | 'success';
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({
   onLogin,
-  registeredBuyers,
-  onRegisterBuyer,
-  onResetData,
+  backendMessage,
+  isBackendOffline = false,
+  onRetryBackend,
 }) => {
   const [view, setView] = useState<AuthView>('login');
   const [role, setRole] = useState<UserRole>('buyer');
-  const [contact, setContact] = useState('budi.nelayan@gmail.com');
-  const [password, setPassword] = useState('123456');
+  const [contact, setContact] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [requiresConfirmation, setRequiresConfirmation] = useState(false);
 
   // Registration fields
   const [regName, setRegName] = useState('');
   const [regContact, setRegContact] = useState('');
-  const [regCategory, setRegCategory] = useState('Nelayan / Pembudidaya');
   const [regCity, setRegCity] = useState<DestinationCity>('Pekanbaru');
   const [regAddress, setRegAddress] = useState('');
   const [regPassword, setRegPassword] = useState('');
+  const [regPasswordConfirmation, setRegPasswordConfirmation] = useState('');
   const [createdAccount, setCreatedAccount] = useState<UserAccount | null>(null);
 
   const handleRoleSwitch = (nextRole: UserRole) => {
     setRole(nextRole);
     setError('');
-    if (nextRole === 'buyer') {
-      setContact('budi.nelayan@gmail.com');
-      setPassword('123456');
-    } else {
-      setContact('pakujang.penjual@gmail.com');
-      setPassword('admin123');
-    }
+    setContact('');
+    setPassword('');
   };
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!contact.trim() || !password.trim()) {
       setError('Mohon isi Email/No. HP dan Kata Sandi.');
       return;
     }
-    if (role === 'buyer') {
-      const normalizedContact = contact.trim().toLowerCase();
-      const matched = registeredBuyers.find(
-        (entry) => entry.account.contact.toLowerCase() === normalizedContact
-      );
-      if (matched) {
-        onLogin(matched.account);
-        return;
-      }
-      const buyerId = makeBuyerId(contact.trim());
-      if (buyerId === 'buyer-budi') {
-        onLogin({
-          id: 'buyer-budi',
-          name: 'Budi Santoso',
-          contact: contact.trim(),
-          role: 'buyer',
-          buyerCategory: 'Nelayan & Pengepul',
-          city: 'Pekanbaru',
-          address: 'Jl. HR. Soebrantas Km 12, Panam',
-        });
-        return;
-      }
-      const derivedName = contact.includes('@')
-        ? contact.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
-        : `Pembeli (${contact.trim()})`;
-      onLogin({
-        id: buyerId,
-        name: derivedName,
-        contact: contact.trim(),
-        role: 'buyer',
-        buyerCategory: 'Pembeli Terdaftar',
-        city: 'Pekanbaru',
-        address: 'Alamat belum diatur',
-      });
-    } else {
-      onLogin({
-        id: 'owner-pakujang',
-        name: 'Pak Ujang',
-        contact: contact.trim(),
-        role: 'owner',
-      });
+    setIsSubmitting(true);
+    setError('');
+    try {
+      const account = await signInToSupabase(contact, password, role);
+      await onLogin(account);
+    } catch (loginError) {
+      setError(loginError instanceof Error ? loginError.message : 'Gagal masuk.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  const handleRegisterSubmit = (e: React.FormEvent) => {
+  const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!regName.trim() || !regContact.trim() || !regPassword.trim()) {
-      setError('Lengkapi nama, kontak, dan kata sandi terlebih dahulu.');
+    if (
+      !regName.trim() ||
+      !regContact.trim() ||
+      !regPassword.trim() ||
+      !regPasswordConfirmation.trim()
+    ) {
+      setError('Lengkapi nama, kontak, kata sandi, dan konfirmasi kata sandi.');
       return;
     }
-    const acc: UserAccount = {
-      id: makeBuyerId(regContact.trim()),
-      name: regName.trim(),
-      contact: regContact.trim(),
-      role: 'buyer',
-      buyerCategory: regCategory,
-      city: regCity,
-      address: regAddress.trim() || `Kecamatan Kota, ${regCity}`,
-    };
-    setCreatedAccount(acc);
-    onRegisterBuyer(acc, regPassword);
+    if (regPassword.length < 6) {
+      setError('Kata sandi harus terdiri dari minimal 6 karakter.');
+      return;
+    }
+    if (regPassword !== regPasswordConfirmation) {
+      setError('Kata sandi dan konfirmasi kata sandi tidak sama.');
+      return;
+    }
     setError('');
-    setView('success');
+    setIsSubmitting(true);
+    try {
+      const result = await registerBuyerWithSupabase({
+        name: regName,
+        contact: regContact,
+        password: regPassword,
+        buyerCategory: 'Pembeli',
+        city: regCity,
+        address: regAddress.trim() || `Kecamatan Kota, ${regCity}`,
+      });
+      setCreatedAccount(result.account);
+      setRequiresConfirmation(result.requiresConfirmation);
+      setView('success');
+    } catch (registrationError) {
+      setError(registrationError instanceof Error ? registrationError.message : 'Gagal mendaftar.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleReturnToLoginWithNewAccount = () => {
@@ -173,15 +157,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               </h2>
               <p className="text-xs text-slate-500 leading-relaxed px-1">
                 Selamat datang, <span className="font-bold text-emerald-800">{createdAccount.name}</span>.
-                Silakan masuk melalui halaman Login menggunakan akun baru Anda.
+                {requiresConfirmation
+                  ? ' Periksa email atau SMS untuk mengonfirmasi akun sebelum masuk.'
+                  : ' Akun Anda sudah siap. Silakan masuk menggunakan akun baru.'}
               </p>
             </div>
 
             <div className="bg-[#F4F9F4] rounded-2xl p-4 text-left text-xs space-y-2.5 border border-emerald-100">
-              <div className="flex justify-between gap-2">
-                <span className="text-slate-500">Kategori</span>
-                <span className="font-bold text-emerald-900 text-right">{createdAccount.buyerCategory}</span>
-              </div>
               <div className="flex justify-between gap-2">
                 <span className="text-slate-500">Kontak</span>
                 <span className="font-semibold text-slate-800 text-right">{createdAccount.contact}</span>
@@ -210,7 +192,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   if (view === 'register') {
     return (
       <div className="flex-1 flex flex-col bg-[#F4F9F4]">
-        <div className="bg-pakujang-header pt-4 pb-6 px-5 rounded-b-[28px] text-white">
+        <div className="bg-pakujang-header pt-4 pb-6 px-5 rounded-b-[28px] text-white shrink-0">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -232,10 +214,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           </div>
         </div>
 
-        <div className="px-5 mt-4 pb-7 flex-1 flex flex-col">
+        <div className="px-5 mt-4 pb-7">
           <form
             onSubmit={handleRegisterSubmit}
-            className="bg-white rounded-[24px] p-5 card-shadow flex-1 flex flex-col justify-between"
+            className="bg-white rounded-[24px] p-5 card-shadow space-y-4"
           >
             <div className="space-y-4">
               {error && (
@@ -259,34 +241,20 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               </div>
 
               <div>
-                <label className="text-xs font-bold text-slate-700 mb-1.5 block">No. HP / Email</label>
+                <label className="text-xs font-bold text-slate-700 mb-1.5 block">Email / No. HP</label>
                 <div className="relative">
                   <Phone className="w-4 h-4 text-emerald-700 absolute left-3.5 top-3.5" />
                   <input
                     type="text"
-                    placeholder="0812-xxxx-xxxx atau email"
+                    placeholder="Contoh: budi@gmail.com"
                     value={regContact}
                     onChange={(e) => setRegContact(e.target.value)}
                     className="w-full pl-10 pr-3.5 py-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
                   />
                 </div>
-              </div>
-
-              {/* Full-width Kategori Pembeli dropdown — prevents text clipping & chevron overlap */}
-              <div>
-                <label className="text-xs font-bold text-slate-700 mb-1.5 block">Kategori Pembeli</label>
-                <div className="relative">
-                  <select
-                    value={regCategory}
-                    onChange={(e) => setRegCategory(e.target.value)}
-                    className="w-full appearance-none pl-3.5 pr-10 py-3 rounded-xl border border-slate-200 text-sm font-semibold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                  >
-                    <option>Nelayan / Pembudidaya</option>
-                    <option>Toko / Pengepul</option>
-                    <option>Hobi Aquarium</option>
-                  </select>
-                  <ChevronDown className="w-4 h-4 text-emerald-700 absolute right-3.5 top-3.5 pointer-events-none" />
-                </div>
+                <p className="text-[10px] text-slate-500 mt-1">
+                  Disarankan memakai Email aktif (No. HP butuh provider SMS aktif di Supabase).
+                </p>
               </div>
 
               <div>
@@ -330,19 +298,38 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     placeholder="Minimal 6 karakter"
                     value={regPassword}
                     onChange={(e) => setRegPassword(e.target.value)}
+                    autoComplete="new-password"
+                    className="w-full pl-10 pr-3.5 py-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-slate-700 mb-1.5 block">
+                  Konfirmasi Kata Sandi
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-emerald-700 absolute left-3.5 top-3.5" />
+                  <input
+                    type="password"
+                    placeholder="Masukkan ulang kata sandi"
+                    value={regPasswordConfirmation}
+                    onChange={(e) => setRegPasswordConfirmation(e.target.value)}
+                    autoComplete="new-password"
                     className="w-full pl-10 pr-3.5 py-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
                   />
                 </div>
               </div>
             </div>
 
-            <div className="pt-6">
+            <div className="pt-2">
               <button
                 type="submit"
+                disabled={isSubmitting}
                 className="w-full py-3.5 rounded-2xl bg-pakujang-btn text-white font-bold text-sm shadow-lg flex items-center justify-center gap-2 active:scale-[0.99] transition"
               >
                 <UserPlus className="w-4 h-4" />
-                Daftar Sekarang
+                {isSubmitting ? 'Mendaftarkan...' : 'Daftar Sekarang'}
               </button>
             </div>
           </form>
@@ -381,6 +368,21 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               Pilih peran akses Anda untuk melanjutkan
             </p>
           </div>
+
+          {backendMessage && (
+            <div className="bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold px-3.5 py-2.5 rounded-xl space-y-2">
+              <p>{backendMessage}</p>
+              {isBackendOffline && onRetryBackend && (
+                <button
+                  type="button"
+                  onClick={onRetryBackend}
+                  className="px-3 py-1.5 rounded-lg bg-amber-900 text-white text-[11px] font-bold"
+                >
+                  Coba Hubungkan Ulang
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Strict Role Selector */}
           <div className="grid grid-cols-2 gap-2 p-1.5 bg-[#F4F9F4] rounded-2xl border border-emerald-100">
@@ -466,9 +468,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
             <button
               type="submit"
+              disabled={isSubmitting}
               className="w-full py-3.5 rounded-2xl bg-pakujang-btn text-white font-bold text-sm shadow-lg active:scale-[0.99] transition"
             >
-              Masuk
+              {isSubmitting ? 'Memeriksa akun...' : 'Masuk'}
             </button>
           </form>
 
@@ -488,17 +491,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             </div>
           )}
 
-          {onResetData && (
-            <div className="text-center pt-1 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={onResetData}
-                className="text-[11px] font-medium text-slate-400 hover:text-slate-600 transition"
-              >
-                Reset Data Awal
-              </button>
-            </div>
-          )}
         </div>
       </div>
     </div>

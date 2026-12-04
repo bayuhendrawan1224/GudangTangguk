@@ -8,7 +8,6 @@ import {
   Waves,
   ShoppingBasket,
   ShieldCheck,
-  Grid,
 } from 'lucide-react';
 import { Category, Product, UserAccount } from '../../types';
 import { formatRupiah } from '../../utils/format';
@@ -28,7 +27,6 @@ const CATEGORIES: { id: Category; label: string; icon: React.ReactNode }[] = [
   { id: 'Tangguk Aquarium', label: 'Tangguk Aquarium', icon: <Waves className="w-4 h-4" /> },
   { id: 'Keranjang Ikan', label: 'Keranjang Ikan', icon: <ShoppingBasket className="w-4 h-4" /> },
   { id: 'Kerontong', label: 'Kerontong', icon: <ShieldCheck className="w-4 h-4" /> },
-  { id: 'Jaring', label: 'Jaring', icon: <Grid className="w-4 h-4" /> },
 ];
 
 export const BuyerHomeScreen: React.FC<BuyerHomeScreenProps> = ({

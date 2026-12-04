@@ -7,6 +7,7 @@ interface NotificationDrawerProps {
   notifications: AppNotification[];
   onClose: () => void;
   onMarkAllRead: () => void;
+  onSelect: (notification: AppNotification) => void;
 }
 
 export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
@@ -14,6 +15,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
   notifications,
   onClose,
   onMarkAllRead,
+  onSelect,
 }) => {
   if (!open) return null;
 
@@ -49,13 +51,15 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
             </div>
           ) : (
             notifications.map((n) => (
-              <div
+              <button
+                type="button"
                 key={n.id}
+                onClick={() => onSelect(n)}
                 className={`p-3.5 rounded-2xl border transition ${
                   n.read
                     ? 'bg-white border-slate-100'
                     : 'bg-emerald-50/90 border-emerald-200'
-                }`}
+                } w-full text-left hover:border-emerald-400 active:scale-[0.99]`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="font-bold text-xs text-[#1E293B]">{n.title}</div>
@@ -64,7 +68,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
                   </span>
                 </div>
                 <p className="text-xs text-slate-600 mt-1 leading-relaxed">{n.message}</p>
-              </div>
+              </button>
             ))
           )}
         </div>

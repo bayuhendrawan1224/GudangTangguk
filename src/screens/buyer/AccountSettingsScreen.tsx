@@ -43,6 +43,7 @@ interface AccountSettingsScreenProps {
   onDeleteAddress: (addressId: string) => void;
   onUpdateNotifPrefs: (prefs: BuyerNotificationPrefs) => void;
   onUpdateSecurityPrefs: (prefs: BuyerSecurityPrefs, passwordChanged?: boolean) => void;
+  onChangePassword: (currentPassword: string, newPassword: string) => Promise<void>;
 }
 
 export const AccountSettingsScreen: React.FC<AccountSettingsScreenProps> = ({
@@ -58,6 +59,7 @@ export const AccountSettingsScreen: React.FC<AccountSettingsScreenProps> = ({
   onDeleteAddress,
   onUpdateNotifPrefs,
   onUpdateSecurityPrefs,
+  onChangePassword,
 }) => {
   const [subPage, setSubPage] = useState<AccountSettingsSubPage>(initialPage);
 
@@ -79,10 +81,10 @@ export const AccountSettingsScreen: React.FC<AccountSettingsScreenProps> = ({
   const [showPwd, setShowPwd] = useState(false);
   const [pwdError, setPwdError] = useState('');
   const [pwdSuccess, setPwdSuccess] = useState('');
+  const [isUpdatingPwd, setIsUpdatingPwd] = useState(false);
 
   // Sub-page 4: Profile edit state
   const [editName, setEditName] = useState(user.name);
-  const [editContact, setEditContact] = useState(user.contact);
   const [editCategory, setEditCategory] = useState(
     user.buyerCategory || 'Nelayan / Pembudidaya'
   );
@@ -105,7 +107,7 @@ export const AccountSettingsScreen: React.FC<AccountSettingsScreenProps> = ({
     setShowAddAddress(false);
   };
 
-  const handlePasswordSubmit = (e: React.FormEvent) => {
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setPwdError('');
     setPwdSuccess('');
@@ -121,25 +123,32 @@ export const AccountSettingsScreen: React.FC<AccountSettingsScreenProps> = ({
       setPwdError('Konfirmasi kata sandi baru tidak cocok.');
       return;
     }
-    onUpdateSecurityPrefs(
-      {
-        ...securityPrefs,
-        lastPasswordChange: 'Baru saja diperbarui',
-      },
-      true
-    );
-    setCurrentPwd('');
-    setNewPwd('');
-    setConfirmPwd('');
-    setPwdSuccess('Kata sandi berhasil diperbarui.');
+    setIsUpdatingPwd(true);
+    try {
+      await onChangePassword(currentPwd, newPwd);
+      onUpdateSecurityPrefs(
+        {
+          ...securityPrefs,
+          lastPasswordChange: 'Baru saja diperbarui',
+        },
+        true
+      );
+      setCurrentPwd('');
+      setNewPwd('');
+      setConfirmPwd('');
+      setPwdSuccess('Kata sandi berhasil diperbarui.');
+    } catch (err) {
+      setPwdError(err instanceof Error ? err.message : 'Gagal memperbarui kata sandi.');
+    } finally {
+      setIsUpdatingPwd(false);
+    }
   };
 
   const handleProfileSave = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editName.trim() || !editContact.trim()) return;
+    if (!editName.trim()) return;
     onUpdateProfile({
       name: editName.trim(),
-      contact: editContact.trim(),
       buyerCategory: editCategory,
       city: editCity,
     });
@@ -342,7 +351,7 @@ export const AccountSettingsScreen: React.FC<AccountSettingsScreenProps> = ({
             />
             <ToggleRow
               title="Konfirmasi Pembayaran"
-              desc="Pemberitahuan verifikasi QRIS, Transfer BCA, dan batas bayar."
+              desc="Pemberitahuan verifikasi transfer BRI dan batas bayar."
               checked={notifPrefs.paymentConfirm}
               onToggle={() => togglePref('paymentConfirm')}
             />
@@ -471,9 +480,10 @@ export const AccountSettingsScreen: React.FC<AccountSettingsScreenProps> = ({
 
             <button
               type="submit"
-              className="w-full py-3 rounded-2xl bg-pakujang-btn text-white text-xs font-bold shadow-md"
+              disabled={isUpdatingPwd}
+              className="w-full py-3 rounded-2xl bg-pakujang-btn text-white text-xs font-bold shadow-md disabled:opacity-60"
             >
-              Simpan Kata Sandi Baru
+              {isUpdatingPwd ? 'Menyimpan...' : 'Simpan Kata Sandi Baru'}
             </button>
           </form>
 
@@ -548,15 +558,17 @@ export const AccountSettingsScreen: React.FC<AccountSettingsScreenProps> = ({
 
             <div>
               <label className="text-xs font-bold text-slate-700 mb-1.5 block">
-                No. HP / Email
+                No. HP / Email Login
               </label>
               <input
                 type="text"
-                required
-                value={editContact}
-                onChange={(e) => setEditContact(e.target.value)}
-                className="w-full px-3.5 py-3 rounded-xl border border-slate-200 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                readOnly
+                value={user.contact}
+                className="w-full px-3.5 py-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-500 text-sm font-semibold"
               />
+              <p className="text-[10px] text-slate-400 mt-1">
+                Kredensial login akun tidak dapat diubah dari halaman profil.
+              </p>
             </div>
 
             <div>

@@ -1,29 +1,31 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
   ChevronRight,
-  Clock3,
   Copy,
   Eye,
   ExternalLink,
   Hammer,
   MapPin,
-  PackageCheck,
-  Phone,
   RotateCcw,
   Save,
+  Trash2,
   Truck,
   X,
 } from 'lucide-react';
 import { Order, OrderStatus } from '../../types';
 import { formatRupiah } from '../../utils/format';
+import { getPaymentHoldLabel, isBriPaymentApproved } from '../../utils/orderPayment';
 
 type OrderSection = 'incoming' | 'production' | 'returns';
 
 interface OwnerOrdersScreenProps {
   orders: Order[];
+  mode?: 'orders' | 'returns';
+  focusOrderId?: string | null;
   onUpdateOrder: (orderId: string, updates: Partial<Order>) => void;
+  onSetOrderHidden: (orderId: string, hidden: boolean) => void;
   onApproveReturn: (
     orderId: string,
     courierName: string,
@@ -39,7 +41,10 @@ const statusLabel = (status: OrderStatus) => status;
 
 export const OwnerOrdersScreen: React.FC<OwnerOrdersScreenProps> = ({
   orders,
+  mode = 'orders',
+  focusOrderId,
   onUpdateOrder,
+  onSetOrderHidden,
   onApproveReturn,
   onRejectReturn,
   onBack,
@@ -54,6 +59,14 @@ export const OwnerOrdersScreen: React.FC<OwnerOrdersScreenProps> = ({
   const [returnPhone, setReturnPhone] = useState('0813-6542-8890');
   const [resolutionNote, setResolutionNote] = useState('Barang akan dijemput dan ditukar setelah pemeriksaan.');
   const [productionReady, setProductionReady] = useState<string[]>([]);
+  const [showHiddenOrders, setShowHiddenOrders] = useState(false);
+  const [visibilityTarget, setVisibilityTarget] = useState<Order | null>(null);
+  const activeSection: OrderSection = mode === 'returns' ? 'returns' : section;
+  const focusedOrderRef = useRef<string | null>(null);
+  const hiddenOwnerOrdersCount = orders.filter((order) => order.hiddenFromOwner).length;
+  const pendingBriOrderCount = orders.filter(
+    (order) => !order.cancelled && !isBriPaymentApproved(order)
+  ).length;
 
   const selectedOrder = selectedOrderId
     ? orders.find((o) => o.id === selectedOrderId) || null
@@ -62,7 +75,7 @@ export const OwnerOrdersScreen: React.FC<OwnerOrdersScreenProps> = ({
   const productionUnits = useMemo(() => {
     const summary = { Tangguk: 0, Kerontong: 0, 'Keranjang Ikan': 0, Jaring: 0 };
     orders
-      .filter((o) => o.status !== 'Sampai')
+      .filter((o) => o.status !== 'Sampai' && !o.cancelled && isBriPaymentApproved(o))
       .flatMap((o) => o.items)
       .forEach((item) => {
         const name = item.productName.toLowerCase();
@@ -80,7 +93,23 @@ export const OwnerOrdersScreen: React.FC<OwnerOrdersScreenProps> = ({
     setDriverName(order.driverName || 'Bang Rizal');
   };
 
-  if (selectedOrder && section === 'incoming') {
+  useEffect(() => {
+    if (!focusOrderId || focusedOrderRef.current === focusOrderId) return;
+    if (mode === 'returns') {
+      const element = document.getElementById(`owner-return-${focusOrderId}`);
+      if (!element) return;
+      element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else {
+      const order = orders.find((item) => item.id === focusOrderId);
+      if (!order) return;
+      openDetail(order);
+    }
+    focusedOrderRef.current = focusOrderId;
+  }, [focusOrderId, mode, orders]);
+
+  if (selectedOrder && activeSection === 'incoming') {
+    const paymentPending = !isBriPaymentApproved(selectedOrder);
+    const paymentHoldLabel = getPaymentHoldLabel(selectedOrder);
     return (
       <div className="flex-1 flex flex-col pb-6">
         <div className="bg-pakujang-header px-5 pt-5 pb-7 rounded-b-[32px] text-white">
@@ -88,7 +117,9 @@ export const OwnerOrdersScreen: React.FC<OwnerOrdersScreenProps> = ({
             <ArrowLeft className="w-5 h-5" />
           </button>
           <h1 className="text-xl font-extrabold">Detail Pesanan #{selectedOrder.id}</h1>
-          <p className="text-xs text-lime-100 mt-1">{selectedOrder.createdAt} • {statusLabel(selectedOrder.status)}</p>
+          <p className="text-xs text-lime-100 mt-1">
+            {selectedOrder.createdAt} • {paymentHoldLabel || statusLabel(selectedOrder.status)}
+          </p>
         </div>
         <div className="px-5 mt-4 space-y-3.5">
           <div className="bg-white rounded-[22px] p-4 card-shadow space-y-2.5">
@@ -148,20 +179,71 @@ export const OwnerOrdersScreen: React.FC<OwnerOrdersScreenProps> = ({
                 <span className="text-emerald-700">
                   {selectedOrder.paymentStatus === 'Sudah Bayar'
                     ? 'Lunas / Terverifikasi'
+                    : selectedOrder.paymentStatus === 'Menunggu Verifikasi'
+                    ? 'Menunggu ACC Pemilik'
                     : selectedOrder.paymentMethod === 'COD'
                     ? 'COD (Bayar Saat Terima)'
                     : 'Belum Bayar'}
                 </span>
               </span>
             </div>
+            {selectedOrder.paymentProofImage && (
+              <div className="bg-[#F4F9F4] rounded-2xl p-3 border border-emerald-100 space-y-2">
+                <p className="text-[10px] font-extrabold text-emerald-900 uppercase tracking-wide">
+                  Bukti Transfer BRI
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setProofPhoto(selectedOrder.paymentProofImage ?? null)}
+                  aria-label="Perbesar bukti transfer"
+                  className="block w-full"
+                >
+                  <img
+                    src={selectedOrder.paymentProofImage}
+                    alt="Bukti transfer BRI"
+                    className="w-full max-h-56 rounded-xl object-contain bg-white"
+                  />
+                </button>
+                <p className="text-[10px] text-slate-500">Ketuk gambar untuk memperbesar.</p>
+              </div>
+            )}
+            {selectedOrder.paymentStatus === 'Menunggu Verifikasi' && (
+              <div className="bg-amber-50 rounded-2xl p-3 border border-amber-200 space-y-2">
+                <p className="text-[11px] font-bold text-amber-900">
+                  Periksa bukti transfer sebelum menyetujui pembayaran.
+                </p>
+                <button
+                  type="button"
+                  disabled={!selectedOrder.paymentProofImage}
+                  onClick={() =>
+                    onUpdateOrder(selectedOrder.id, {
+                      paymentStatus: 'Sudah Bayar',
+                      status: 'Diproses',
+                    })
+                  }
+                  className="w-full py-2.5 rounded-xl bg-pakujang-btn text-white text-xs font-bold disabled:opacity-50"
+                >
+                  Konfirmasi Pembayaran Sukses
+                </button>
+              </div>
+            )}
             <div>
               <p className="text-[10px] font-bold text-slate-500 mb-1.5">
                 Kontrol Status Pengiriman (Sinkron ke Pembeli)
               </p>
+              {paymentPending && (
+                <p className="mb-2 rounded-xl bg-amber-50 border border-amber-200 p-2.5 text-[10px] font-semibold text-amber-900">
+                  {selectedOrder.paymentStatus === 'Menunggu Verifikasi'
+                    ? 'Bukti transfer sudah dikirim. Pesanan belum mulai diproses sampai pemilik meng-ACC pembayaran.'
+                    : 'Pesanan belum dibayar. Pesanan belum mulai diproses sampai pembayaran dikonfirmasi.'}
+                </p>
+              )}
               <div className="grid grid-cols-4 gap-1.5">
                 {(['Diproses', 'Dikemas', 'Dikirim', 'Sampai'] as OrderStatus[]).map((status) => (
                   <button
                     key={status}
+                    type="button"
+                    disabled={paymentPending}
                     onClick={() => {
                       onUpdateOrder(selectedOrder.id, {
                         status,
@@ -171,7 +253,12 @@ export const OwnerOrdersScreen: React.FC<OwnerOrdersScreenProps> = ({
                           : {}),
                       });
                     }}
-                    className={`py-2 rounded-lg text-[9px] font-bold border ${
+                    title={
+                      paymentPending
+                        ? 'Menunggu pembayaran BRI disetujui'
+                        : undefined
+                    }
+                    className={`py-2 rounded-lg text-[9px] font-bold border disabled:opacity-40 disabled:cursor-not-allowed ${
                       selectedOrder.status === status
                         ? 'bg-pakujang-btn border-transparent text-white shadow-xs'
                         : 'border-slate-200 text-slate-600 hover:border-emerald-300'
@@ -232,6 +319,8 @@ export const OwnerOrdersScreen: React.FC<OwnerOrdersScreenProps> = ({
               </p>
             </div>
             <button
+              type="button"
+              disabled={paymentPending}
               onClick={() => {
                 onUpdateOrder(selectedOrder.id, {
                   status: 'Dikirim',
@@ -242,7 +331,8 @@ export const OwnerOrdersScreen: React.FC<OwnerOrdersScreenProps> = ({
                 });
                 setSelectedOrderId(null);
               }}
-              className="w-full py-3 rounded-2xl bg-pakujang-btn text-white text-xs font-bold flex items-center justify-center gap-2"
+              title={paymentPending ? 'Menunggu pembayaran BRI disetujui' : undefined}
+              className="w-full py-3 rounded-2xl bg-pakujang-btn text-white text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Save className="w-4 h-4" />
               Simpan Pengantar & Update ke Dikirim
@@ -258,26 +348,58 @@ export const OwnerOrdersScreen: React.FC<OwnerOrdersScreenProps> = ({
       <div className="bg-pakujang-header px-5 pt-5 pb-7 rounded-b-[32px] text-white">
         <div className="flex items-center gap-3">
           <button onClick={onBack} className="w-9 h-9 rounded-full bg-white/15 flex items-center justify-center"><ArrowLeft className="w-5 h-5" /></button>
-          <div><h1 className="text-xl font-extrabold">Pesanan & Produksi</h1><p className="text-xs text-lime-100 mt-0.5">Kelola pesanan, produksi, pengantar, dan retur</p></div>
+          <div>
+            <h1 className="text-xl font-extrabold">
+              {mode === 'returns' ? 'ACC Retur & Komplain' : 'Pesanan & Produksi'}
+            </h1>
+            <p className="text-xs text-lime-100 mt-0.5">
+              {mode === 'returns'
+                ? 'Periksa dan putuskan pengajuan retur pembeli'
+                : 'Kelola pesanan, produksi, dan pengantar'}
+            </p>
+          </div>
         </div>
-        <div className="grid grid-cols-3 gap-1.5 mt-4 p-1 bg-white/10 rounded-2xl">
-          {[
-            ['incoming', 'Pesanan Masuk'],
-            ['production', 'Antrean Produksi'],
-            ['returns', 'ACC Retur'],
-          ].map(([id, label]) => (
-            <button key={id} onClick={() => setSection(id as OrderSection)} className={`py-2 rounded-xl text-[10px] font-bold transition ${section === id ? 'bg-white text-emerald-900 shadow-sm' : 'text-white'}`}>
-              {label}
-            </button>
-          ))}
-        </div>
+        {mode === 'orders' && (
+          <div className="grid grid-cols-2 gap-1.5 mt-4 p-1 bg-white/10 rounded-2xl">
+            {[
+              ['incoming', 'Pesanan Masuk'],
+              ['production', 'Antrean Produksi'],
+            ].map(([id, label]) => (
+              <button key={id} onClick={() => setSection(id as OrderSection)} className={`py-2 rounded-xl text-[10px] font-bold transition ${activeSection === id ? 'bg-white text-emerald-900 shadow-sm' : 'text-white'}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="px-5 mt-4 space-y-3">
-        {section === 'incoming' && orders.map((order, index) => (
+        {activeSection === 'incoming' && hiddenOwnerOrdersCount > 0 && (
+          <button
+            type="button"
+            onClick={() => setShowHiddenOrders((visible) => !visible)}
+            className="w-full py-2.5 rounded-xl bg-white border border-emerald-100 text-emerald-800 text-xs font-bold card-shadow"
+          >
+            {showHiddenOrders
+              ? 'Sembunyikan pesanan yang diarsipkan'
+              : `Lihat ${hiddenOwnerOrdersCount} pesanan yang diarsipkan`}
+          </button>
+        )}
+        {activeSection === 'incoming' && orders
+          .filter((order) => showHiddenOrders || !order.hiddenFromOwner)
+          .map((order, index) => {
+          const paymentPending = !isBriPaymentApproved(order);
+          const paymentHoldLabel = getPaymentHoldLabel(order);
+          const orderStatusLabel = order.cancelled
+            ? 'Dibatalkan'
+            : paymentHoldLabel ||
+              (index === 0 && order.status !== 'Sampai' ? 'Urgent' : statusLabel(order.status));
+          return (
           <div
             key={order.id}
-            className="w-full bg-white rounded-[20px] p-4 card-shadow border border-emerald-50 space-y-3"
+            className={`w-full bg-white rounded-[20px] p-4 card-shadow border space-y-3 ${
+              order.hiddenFromOwner ? 'border-dashed border-amber-200' : 'border-emerald-50'
+            }`}
           >
             <div className="flex justify-between gap-2">
               <div>
@@ -291,10 +413,42 @@ export const OwnerOrdersScreen: React.FC<OwnerOrdersScreenProps> = ({
                 )}
               </div>
               <div className="flex flex-col items-end gap-2">
-                <span className={`text-[10px] font-bold px-2.5 py-1 rounded-full ${index === 0 && order.status !== 'Sampai' ? 'bg-red-100 text-red-700' : order.status === 'Sampai' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
-                  {order.cancelled ? 'Dibatalkan' : index === 0 && order.status !== 'Sampai' ? 'Urgent' : statusLabel(order.status)}
+                <span className={`text-[10px] font-bold px-2.5 py-1 rounded-full ${
+                  order.cancelled || (!paymentHoldLabel && index === 0 && order.status !== 'Sampai')
+                    ? 'bg-red-100 text-red-700'
+                    : order.status === 'Sampai' && !paymentHoldLabel
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-amber-100 text-amber-800'
+                }`}>
+                  {orderStatusLabel}
                 </span>
-                <span className="text-xs font-extrabold">{formatRupiah(order.total)}</span>
+                <div className="flex items-center gap-1">
+                  <span className="text-xs font-extrabold">{formatRupiah(order.total)}</span>
+                  {(order.cancelled || order.status === 'Sampai') &&
+                    order.returnRequest?.status !== 'Menunggu ACC Pemilik' && (
+                      <button
+                        type="button"
+                        onClick={() => setVisibilityTarget(order)}
+                        aria-label={
+                          order.hiddenFromOwner
+                            ? `Tampilkan kembali pesanan ${order.id}`
+                            : `Hapus pesanan ${order.id} dari daftar pemilik`
+                        }
+                        title={order.hiddenFromOwner ? 'Tampilkan kembali' : 'Hapus dari daftar'}
+                        className={`w-8 h-8 rounded-lg flex items-center justify-center transition active:scale-95 ${
+                          order.hiddenFromOwner
+                            ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                            : 'bg-red-50 text-red-600 hover:bg-red-100'
+                        }`}
+                      >
+                        {order.hiddenFromOwner ? (
+                          <Eye className="w-4 h-4" />
+                        ) : (
+                          <Trash2 className="w-4 h-4" />
+                        )}
+                      </button>
+                    )}
+                </div>
               </div>
             </div>
             {!order.cancelled && (
@@ -303,6 +457,7 @@ export const OwnerOrdersScreen: React.FC<OwnerOrdersScreenProps> = ({
                   <button
                     key={st}
                     type="button"
+                    disabled={paymentPending}
                     onClick={() =>
                       onUpdateOrder(order.id, {
                         status: st,
@@ -311,7 +466,12 @@ export const OwnerOrdersScreen: React.FC<OwnerOrdersScreenProps> = ({
                           : {}),
                       })
                     }
-                    className={`py-1.5 rounded-lg text-[9px] font-bold border transition ${
+                    title={
+                      paymentPending
+                        ? 'Menunggu pembayaran BRI disetujui'
+                        : undefined
+                    }
+                    className={`py-1.5 rounded-lg text-[9px] font-bold border transition disabled:opacity-40 disabled:cursor-not-allowed ${
                       order.status === st
                         ? 'bg-pakujang-btn border-transparent text-white shadow-xs'
                         : 'border-slate-200 text-slate-600 hover:border-emerald-300'
@@ -322,11 +482,20 @@ export const OwnerOrdersScreen: React.FC<OwnerOrdersScreenProps> = ({
                 ))}
               </div>
             )}
+            {paymentPending && !order.cancelled && (
+              <p className="text-[10px] font-semibold text-amber-800">
+                {order.paymentStatus === 'Menunggu Verifikasi'
+                  ? 'Menunggu ACC bukti pembayaran sebelum pesanan mulai diproses.'
+                  : 'Menunggu pembayaran sebelum pesanan mulai diproses.'}
+              </p>
+            )}
             <div className="pt-2.5 border-t border-slate-100 flex justify-between items-center">
               <span className="text-[11px] text-slate-500">
                 {order.shippingMethod} •{' '}
                 {order.paymentStatus === 'Sudah Bayar'
                   ? 'Lunas / Terverifikasi'
+                  : order.paymentStatus === 'Menunggu Verifikasi'
+                  ? 'Bukti transfer menunggu ACC'
                   : order.paymentMethod === 'COD'
                   ? 'COD (Bayar Saat Terima)'
                   : 'Belum Bayar'}
@@ -340,9 +509,10 @@ export const OwnerOrdersScreen: React.FC<OwnerOrdersScreenProps> = ({
               </button>
             </div>
           </div>
-        ))}
+          );
+        })}
 
-        {section === 'production' && (
+        {activeSection === 'production' && (
           <>
             <div className="grid grid-cols-2 gap-2.5">
               {Object.entries(productionUnits).map(([name, count]) => (
@@ -353,7 +523,19 @@ export const OwnerOrdersScreen: React.FC<OwnerOrdersScreenProps> = ({
               ))}
             </div>
             <h2 className="text-xs font-extrabold uppercase tracking-wide pt-2">Prioritas Produksi</h2>
-            {orders.filter((o) => o.status !== 'Sampai').flatMap((order) =>
+            {pendingBriOrderCount > 0 && (
+              <p className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-[10px] font-semibold text-amber-900">
+                {pendingBriOrderCount} pesanan BRI menunggu pembayaran atau ACC pemilik dan belum masuk antrean produksi.
+              </p>
+            )}
+            {orders
+              .filter(
+                (order) =>
+                  order.status !== 'Sampai' &&
+                  !order.cancelled &&
+                  isBriPaymentApproved(order)
+              )
+              .flatMap((order) =>
               order.items.map((item, index) => {
                 const id = `${order.id}-${item.productId}-${index}`;
                 const ready = productionReady.includes(id);
@@ -368,6 +550,7 @@ export const OwnerOrdersScreen: React.FC<OwnerOrdersScreenProps> = ({
                       </span>
                     </div>
                     <button
+                      type="button"
                       onClick={() => {
                         setProductionReady((prev) => ready ? prev.filter((x) => x !== id) : [...prev, id]);
                         onUpdateOrder(order.id, { status: ready ? 'Diproses' : 'Dikemas' });
@@ -383,7 +566,7 @@ export const OwnerOrdersScreen: React.FC<OwnerOrdersScreenProps> = ({
           </>
         )}
 
-        {section === 'returns' && (
+        {activeSection === 'returns' && (
           <>
             {orders.filter((o) => o.returnRequest).length === 0 && (
               <div className="bg-white rounded-[22px] p-8 text-center card-shadow">
@@ -392,7 +575,7 @@ export const OwnerOrdersScreen: React.FC<OwnerOrdersScreenProps> = ({
               </div>
             )}
             {orders.filter((o) => o.returnRequest).map((order) => (
-              <div key={order.id} className="bg-white rounded-[22px] p-4 card-shadow space-y-3">
+              <div id={`owner-return-${order.id}`} key={order.id} className="bg-white rounded-[22px] p-4 card-shadow space-y-3">
                 <div className="flex justify-between">
                   <div>
                     <p className="text-xs font-extrabold text-emerald-700">Retur #{order.id}</p>
@@ -440,10 +623,64 @@ export const OwnerOrdersScreen: React.FC<OwnerOrdersScreenProps> = ({
         )}
       </div>
 
+      {visibilityTarget && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-3">
+          <div className="w-full max-w-[380px] bg-white rounded-[26px] p-5 shadow-2xl space-y-3.5">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-base font-extrabold text-[#1E293B]">
+                  {visibilityTarget.hiddenFromOwner
+                    ? 'Tampilkan kembali pesanan?'
+                    : 'Hapus dari daftar pesanan?'}
+                </h2>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Pesanan #{visibilityTarget.id} sudah selesai atau dibatalkan.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVisibilityTarget(null)}
+                className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center"
+                aria-label="Tutup"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed bg-[#F4F9F4] p-3 rounded-xl border border-emerald-100">
+              {visibilityTarget.hiddenFromOwner
+                ? 'Pesanan akan muncul kembali di daftar pemilik.'
+                : 'Pesanan hanya disembunyikan dari daftar pemilik. Data transaksi tetap ada di laporan dan tetap terlihat di akun pembeli.'}
+            </p>
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setVisibilityTarget(null)}
+                className="py-3 rounded-xl border border-slate-200 text-slate-600 text-xs font-bold"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onSetOrderHidden(
+                    visibilityTarget.id,
+                    !visibilityTarget.hiddenFromOwner
+                  );
+                  setVisibilityTarget(null);
+                }}
+                className="py-3 rounded-xl bg-red-600 text-white text-xs font-bold shadow-sm"
+              >
+                {visibilityTarget.hiddenFromOwner ? 'Tampilkan' : 'Hapus dari Daftar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {proofPhoto && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-5" onClick={() => setProofPhoto(null)}>
           <button className="absolute top-6 right-6 w-10 h-10 rounded-full bg-white text-slate-800 flex items-center justify-center"><X className="w-5 h-5" /></button>
-          <img src={proofPhoto} alt="Foto bukti kerusakan" className="max-w-full max-h-[75vh] rounded-3xl object-contain" />
+          <img src={proofPhoto} alt="Pratinjau bukti pesanan" className="max-w-full max-h-[75vh] rounded-3xl object-contain" />
         </div>
       )}
     </div>

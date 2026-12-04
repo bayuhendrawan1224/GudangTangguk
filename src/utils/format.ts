@@ -29,11 +29,3 @@ export function generateOrderId(): string {
   const num = Math.floor(1000 + Math.random() * 9000);
   return `PU-${num}`;
 }
-
-export function formatNowTime(): string {
-  const now = new Date();
-  return now.toLocaleTimeString('id-ID', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}

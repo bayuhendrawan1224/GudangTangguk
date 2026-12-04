@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Heart, Minus, Plus, ShoppingCart, Check, MessageCircle } from 'lucide-react';
 import { Product } from '../../types';
 import { formatRupiah } from '../../utils/format';
@@ -13,6 +13,17 @@ interface ProductDetailScreenProps {
   onChatOwner: () => void;
 }
 
+const priceForVariant = (product: Product, label: string) => {
+  const variantCode = label.match(/K[2-5]/i)?.[0].toUpperCase();
+  if (variantCode) {
+    return product[`price${variantCode}` as 'priceK2' | 'priceK3' | 'priceK4' | 'priceK5'];
+  }
+  const standardSize = label.match(/XL|M|L/i)?.[0].toUpperCase();
+  return standardSize
+    ? product[`price${standardSize}` as 'priceM' | 'priceL' | 'priceXL']
+    : undefined;
+};
+
 export const ProductDetailScreen: React.FC<ProductDetailScreenProps> = ({
   product,
   isFavorite,
@@ -24,6 +35,16 @@ export const ProductDetailScreen: React.FC<ProductDetailScreenProps> = ({
 }) => {
   const [selectedVariantIdx, setSelectedVariantIdx] = useState(0);
   const [quantity, setQuantity] = useState(1);
+  const [selectedShape, setSelectedShape] = useState(product.shapes?.[0] ?? '');
+  const [selectedColor, setSelectedColor] = useState(product.colors?.[0] ?? '');
+  const [selectedMesh, setSelectedMesh] = useState(product.meshOptions?.[0] ?? '');
+
+  useEffect(() => {
+    setSelectedVariantIdx(0);
+    setSelectedShape(product.shapes?.[0] ?? '');
+    setSelectedColor(product.colors?.[0] ?? '');
+    setSelectedMesh(product.meshOptions?.[0] ?? '');
+  }, [product.id, product.shapes, product.colors, product.meshOptions]);
 
   const activeVariant = product.variants[selectedVariantIdx] ?? {
     label: product.sizeSpec,
@@ -31,7 +52,49 @@ export const ProductDetailScreen: React.FC<ProductDetailScreenProps> = ({
     priceDelta: 0,
   };
 
-  const unitPrice = product.price + activeVariant.priceDelta;
+  const sizePrice = priceForVariant(product, activeVariant.label);
+  const unitPrice = sizePrice ?? product.price + activeVariant.priceDelta;
+  const variantLabel = [
+    selectedShape,
+    selectedColor,
+    selectedMesh,
+    `Ukuran ${activeVariant.label}`,
+  ]
+    .filter(Boolean)
+    .join(' • ');
+  const saleUnitLabel =
+    product.saleUnit === 'Per gulung'
+      ? `per gulung (${product.packCount ?? 10} pcs)`
+      : 'per pcs';
+
+  const renderChoices = (
+    title: string,
+    options: string[] | undefined,
+    selected: string,
+    onSelect: (value: string) => void
+  ) =>
+    options && options.length > 0 ? (
+      <div>
+        <h2 className="text-xs font-extrabold text-slate-700 uppercase tracking-wide mb-2">
+          {title}
+        </h2>
+        <div className="flex flex-wrap gap-2">
+          {options.map((option) => (
+            <button
+              key={option}
+              onClick={() => onSelect(option)}
+              className={`px-3 py-2 rounded-xl border text-xs font-bold transition ${
+                selected === option
+                  ? 'bg-emerald-50 border-emerald-600 text-emerald-800 shadow-sm'
+                  : 'bg-white border-slate-200 text-slate-600 hover:border-emerald-300'
+              }`}
+            >
+              {option}
+            </button>
+          ))}
+        </div>
+      </div>
+    ) : null;
 
   return (
     <div className="flex-1 flex flex-col bg-[#F4F9F4] min-h-full">
@@ -80,15 +143,20 @@ export const ProductDetailScreen: React.FC<ProductDetailScreenProps> = ({
             <MessageCircle className="w-3.5 h-3.5" />
             Chat Pemilik
           </button>
-          <span className="text-xs font-bold text-emerald-700">Stok: {product.stock} unit</span>
+          <span className="text-xs font-bold text-emerald-700">
+            Stok: {product.stock} {product.saleUnit === 'Per gulung' ? 'gulung' : 'pcs'}
+          </span>
         </div>
 
         <div className="flex items-start justify-between gap-3">
           <h1 className="text-xl font-extrabold text-[#1E293B] leading-snug flex-1">
             {product.name}
           </h1>
-          <div className="bg-pakujang-btn text-white font-extrabold text-sm px-3.5 py-2 rounded-2xl shadow-sm shrink-0">
-            {formatRupiah(unitPrice)}
+          <div className="text-right shrink-0">
+            <div className="bg-pakujang-btn text-white font-extrabold text-sm px-3.5 py-2 rounded-2xl shadow-sm">
+              {formatRupiah(unitPrice)}
+            </div>
+            <p className="text-[10px] font-semibold text-slate-500 mt-1">{saleUnitLabel}</p>
           </div>
         </div>
 
@@ -106,18 +174,30 @@ export const ProductDetailScreen: React.FC<ProductDetailScreenProps> = ({
               {quantity}
             </span>
             <button
-              onClick={() => setQuantity((q) => Math.min(product.stock, q + 1))}
-              className="w-8 h-8 rounded-xl bg-pakujang-btn text-white flex items-center justify-center font-bold shadow-sm"
+              onClick={() =>
+                setQuantity((q) => Math.min(Math.max(1, product.stock), q + 1))
+              }
+              disabled={product.stock <= 0}
+              className="w-8 h-8 rounded-xl bg-pakujang-btn text-white flex items-center justify-center font-bold shadow-sm disabled:opacity-50"
             >
               <Plus className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* Variant Selector */}
+        {renderChoices('Pilih Bentuk', product.shapes, selectedShape, setSelectedShape)}
+        {renderChoices('Pilih Warna', product.colors, selectedColor, setSelectedColor)}
+        {renderChoices(
+          'Pilih Lubang Jaring / Bahan',
+          product.meshOptions,
+          selectedMesh,
+          setSelectedMesh
+        )}
+
+        {/* Size Selector */}
         <div>
           <h2 className="text-xs font-extrabold text-slate-700 uppercase tracking-wide mb-2">
-            Pilih Ukuran / Varian
+            Pilih Ukuran
           </h2>
           <div className="grid grid-cols-3 gap-2">
             {product.variants.map((v, idx) => {
@@ -148,7 +228,9 @@ export const ProductDetailScreen: React.FC<ProductDetailScreenProps> = ({
                     {v.label}
                   </div>
                   <div className="text-[10px] font-semibold text-emerald-700 mt-0.5">
-                    {formatRupiah(product.price + v.priceDelta)}
+                    {formatRupiah(
+                      priceForVariant(product, v.label) ?? product.price + v.priceDelta
+                    )}
                   </div>
                 </button>
               );
@@ -168,7 +250,9 @@ export const ProductDetailScreen: React.FC<ProductDetailScreenProps> = ({
             </div>
             <div className="bg-[#F4F9F4] rounded-xl p-2.5">
               <div className="text-[10px] text-slate-500">Mata Jaring / Mesh</div>
-              <div className="font-bold text-slate-800 mt-0.5">{product.meshSpec}</div>
+              <div className="font-bold text-slate-800 mt-0.5">
+                {selectedMesh || product.meshSpec || '—'}
+              </div>
             </div>
           </div>
           <div className="bg-[#F4F9F4] rounded-xl p-2.5 text-xs">
@@ -182,15 +266,17 @@ export const ProductDetailScreen: React.FC<ProductDetailScreenProps> = ({
       {/* Sticky Bottom Action Bar */}
       <div className="sticky bottom-0 z-20 bg-white/95 backdrop-blur-md border-t border-emerald-100 px-5 py-3.5 flex items-center gap-3 shadow-[0_-6px_20px_rgba(20,83,45,0.08)]">
         <button
-          onClick={() => onAddToCart(product, activeVariant.label, unitPrice, quantity)}
-          className="flex-1 py-3.5 rounded-2xl border-2 border-emerald-700 text-emerald-800 font-bold text-xs flex items-center justify-center gap-1.5 hover:bg-emerald-50 active:scale-[0.99] transition"
+          disabled={product.stock <= 0}
+          onClick={() => onAddToCart(product, variantLabel, unitPrice, quantity)}
+          className="flex-1 py-3.5 rounded-2xl border-2 border-emerald-700 text-emerald-800 font-bold text-xs flex items-center justify-center gap-1.5 hover:bg-emerald-50 active:scale-[0.99] transition disabled:opacity-50"
         >
           <ShoppingCart className="w-4 h-4" />
-          Tambah ke Keranjang
+          {product.stock <= 0 ? 'Stok Habis' : 'Tambah ke Keranjang'}
         </button>
         <button
-          onClick={() => onBuyNow(product, activeVariant.label, unitPrice, quantity)}
-          className="flex-1 py-3.5 rounded-2xl bg-pakujang-btn text-white font-bold text-xs shadow-lg active:scale-[0.99] transition"
+          disabled={product.stock <= 0}
+          onClick={() => onBuyNow(product, variantLabel, unitPrice, quantity)}
+          className="flex-1 py-3.5 rounded-2xl bg-pakujang-btn text-white font-bold text-xs shadow-lg active:scale-[0.99] transition disabled:opacity-50"
         >
           Beli Sekarang
         </button>

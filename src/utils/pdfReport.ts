@@ -1,3 +1,4 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { jsPDF } from 'jspdf';
 import { Order, Product } from '../types';
 import { formatRupiah } from './format';
@@ -9,12 +10,19 @@ interface ReportPdfInput {
   products: Product[];
 }
 
-export function downloadSalesReportPdf({
+interface NativeReportFilePlugin {
+  downloadPdf(options: { fileName: string; pdfBase64: string }): Promise<{ uri: string }>;
+  printPdf(options: { fileName: string; pdfBase64: string }): Promise<void>;
+}
+
+const NativeReportFile = registerPlugin<NativeReportFilePlugin>('ReportFile');
+
+function createSalesReportPdf({
   period,
   revenue,
   orders,
   products,
-}: ReportPdfInput): string {
+}: ReportPdfInput): jsPDF {
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -243,7 +251,41 @@ export function downloadSalesReportPdf({
   );
   doc.text('Halaman 1', pageWidth - margin, 286, { align: 'right' });
 
-  const fileName = `Laporan-Penjualan-Pak-Ujang-${period}.pdf`;
-  doc.save(fileName);
+  return doc;
+}
+
+function getPdfBase64(doc: jsPDF): string {
+  const dataUri = doc.output('datauristring');
+  const separator = dataUri.indexOf(',');
+  if (separator < 0 || separator === dataUri.length - 1) {
+    throw new Error('Data PDF tidak dapat disiapkan.');
+  }
+  return dataUri.slice(separator + 1);
+}
+
+export async function downloadSalesReportPdf(input: ReportPdfInput): Promise<string> {
+  const fileName = `Laporan-Penjualan-Pak-Ujang-${input.period}.pdf`;
+  const doc = createSalesReportPdf(input);
+
+  if (Capacitor.isNativePlatform()) {
+    await NativeReportFile.downloadPdf({ fileName, pdfBase64: getPdfBase64(doc) });
+  } else {
+    doc.save(fileName);
+  }
+
   return fileName;
+}
+
+export async function printSalesReportPdf(input: ReportPdfInput): Promise<void> {
+  if (!Capacitor.isNativePlatform()) {
+    if (typeof window.print !== 'function') {
+      throw new Error('Fitur cetak tidak tersedia di browser ini.');
+    }
+    window.print();
+    return;
+  }
+
+  const fileName = `Laporan-Penjualan-Pak-Ujang-${input.period}.pdf`;
+  const doc = createSalesReportPdf(input);
+  await NativeReportFile.printPdf({ fileName, pdfBase64: getPdfBase64(doc) });
 }

@@ -37,6 +37,10 @@
   scrollbar-width: none;
 }
 
+.print-shell-scroll {
+  scroll-padding-block: 1.5rem;
+}
+
 @media print {
   @page {
     size: A4 portrait;

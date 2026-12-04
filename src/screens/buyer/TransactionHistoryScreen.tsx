@@ -51,6 +51,9 @@ export const TransactionHistoryScreen: React.FC<TransactionHistoryScreenProps> =
     if (o.paymentMethod === 'COD') {
       return { label: 'COD', cls: 'bg-sky-100 text-sky-800' };
     }
+    if (o.paymentStatus === 'Menunggu Verifikasi') {
+      return { label: 'Menunggu ACC', cls: 'bg-amber-100 text-amber-800' };
+    }
     if (o.paymentStatus === 'Sudah Bayar') {
       return { label: 'Lunas', cls: 'bg-emerald-100 text-emerald-800' };
     }
@@ -136,7 +139,9 @@ export const TransactionHistoryScreen: React.FC<TransactionHistoryScreenProps> =
                         #{order.id}
                       </p>
                       <p className="text-[10px] text-slate-500 truncate">
-                        {order.paymentVerifiedAt || order.createdAt}
+                        {order.paymentVerifiedAt ||
+                          order.paymentProofSubmittedAt ||
+                          order.createdAt}
                       </p>
                     </div>
                   </div>

@@ -15,12 +15,13 @@ import {
 } from 'lucide-react';
 import { Order, Product } from '../../types';
 import { formatRupiah } from '../../utils/format';
-import { downloadSalesReportPdf } from '../../utils/pdfReport';
+import { downloadSalesReportPdf, printSalesReportPdf } from '../../utils/pdfReport';
 
 interface OwnerReportsScreenProps {
   orders: Order[];
   products: Product[];
   onDownload: (fileName: string) => void;
+  onError: (message: string) => void;
   onBack: () => void;
 }
 
@@ -32,30 +33,98 @@ type ReportSubView =
   | { type: 'transaction'; order: Order }
   | { type: 'printPreview' };
 
-const chartByPeriod = {
-  Harian: [
-    ['08', 35], ['10', 58], ['12', 42], ['14', 78], ['16', 92], ['18', 66],
-  ],
-  Mingguan: [
-    ['Sen', 48], ['Sel', 62], ['Rab', 55], ['Kam', 78], ['Jum', 84], ['Sab', 95], ['Min', 70],
-  ],
-  Bulanan: [
-    ['W1', 52], ['W2', 75], ['W3', 65], ['W4', 94],
-  ],
-};
+function getOrderDate(order: Order): Date {
+  if (order.createdAtIso) {
+    const parsed = new Date(order.createdAtIso);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
+  }
+  const now = new Date();
+  if (order.createdAt.toLowerCase().includes('kemarin')) {
+    return new Date(now.getTime() - 24 * 60 * 60 * 1000);
+  }
+  return now;
+}
 
 export const OwnerReportsScreen: React.FC<OwnerReportsScreenProps> = ({
   orders,
   products,
   onDownload,
+  onError,
   onBack,
 }) => {
   const [period, setPeriod] = useState<'Harian' | 'Mingguan' | 'Bulanan'>('Bulanan');
   const [subView, setSubView] = useState<ReportSubView>({ type: 'main' });
+  const [pdfAction, setPdfAction] = useState<'download' | 'print' | null>(null);
 
-  const revenue = period === 'Harian' ? 850000 : period === 'Mingguan' ? 3275000 : 8450000;
-  const completedOrders = orders.filter((o) => o.status === 'Sampai');
-  const totalUnits = orders.reduce(
+  const now = new Date();
+  const activeOrders = orders.filter((o) => !o.cancelled);
+  const periodOrders = activeOrders.filter((order) => {
+    const d = getOrderDate(order);
+    const diffMs = now.getTime() - d.getTime();
+    if (period === 'Harian') {
+      return (
+        d.getFullYear() === now.getFullYear() &&
+        d.getMonth() === now.getMonth() &&
+        d.getDate() === now.getDate()
+      );
+    }
+    if (period === 'Mingguan') {
+      return diffMs <= 7 * 24 * 60 * 60 * 1000;
+    }
+    return diffMs <= 31 * 24 * 60 * 60 * 1000;
+  });
+
+  const revenue = periodOrders.reduce((sum, o) => sum + o.total, 0);
+  const chartBars: [string, number][] = (() => {
+    const buckets: { label: string; total: number }[] =
+      period === 'Harian'
+        ? [
+            { label: '08', total: 0 },
+            { label: '10', total: 0 },
+            { label: '12', total: 0 },
+            { label: '14', total: 0 },
+            { label: '16', total: 0 },
+            { label: '18', total: 0 },
+          ]
+        : period === 'Mingguan'
+        ? [
+            { label: 'Sen', total: 0 },
+            { label: 'Sel', total: 0 },
+            { label: 'Rab', total: 0 },
+            { label: 'Kam', total: 0 },
+            { label: 'Jum', total: 0 },
+            { label: 'Sab', total: 0 },
+            { label: 'Min', total: 0 },
+          ]
+        : [
+            { label: 'W1', total: 0 },
+            { label: 'W2', total: 0 },
+            { label: 'W3', total: 0 },
+            { label: 'W4', total: 0 },
+          ];
+
+    for (const o of periodOrders) {
+      const d = getOrderDate(o);
+      if (period === 'Harian') {
+        const idx = Math.min(5, Math.max(0, Math.floor((d.getHours() - 8) / 2)));
+        buckets[idx].total += o.total;
+      } else if (period === 'Mingguan') {
+        const dayIdx = (d.getDay() + 6) % 7;
+        buckets[dayIdx].total += o.total;
+      } else {
+        const weekIdx = Math.min(3, Math.floor((d.getDate() - 1) / 8));
+        buckets[weekIdx].total += o.total;
+      }
+    }
+    const maxTotal = Math.max(...buckets.map((b) => b.total), 1);
+    return buckets.map((b) => [
+      b.label,
+      b.total === 0 ? 8 : Math.max(18, Math.round((b.total / maxTotal) * 100)),
+    ]);
+  })();
+
+  const completedOrders = orders.filter((o) => o.status === 'Sampai' && !o.cancelled);
+  const totalUnits = activeOrders.reduce(
     (sum, o) => sum + o.items.reduce((s, i) => s + i.quantity, 0),
     0
   );
@@ -69,14 +138,29 @@ export const OwnerReportsScreen: React.FC<OwnerReportsScreenProps> = ({
     }
   };
 
-  const handleGenerateRealPdf = () => {
-    const fileName = downloadSalesReportPdf({
-      period,
-      revenue,
-      orders,
-      products,
-    });
-    onDownload(fileName);
+  const reportInput = { period, revenue, orders, products };
+
+  const handleGenerateRealPdf = async () => {
+    setPdfAction('download');
+    try {
+      const fileName = await downloadSalesReportPdf(reportInput);
+      onDownload(fileName);
+    } catch (error) {
+      onError(error instanceof Error ? error.message : 'PDF gagal disimpan.');
+    } finally {
+      setPdfAction(null);
+    }
+  };
+
+  const handlePrintReport = async () => {
+    setPdfAction('print');
+    try {
+      await printSalesReportPdf(reportInput);
+    } catch (error) {
+      onError(error instanceof Error ? error.message : 'Laporan gagal dicetak.');
+    } finally {
+      setPdfAction(null);
+    }
   };
 
   // 1a. Drill-Down: Pesanan Selesai
@@ -453,20 +537,20 @@ export const OwnerReportsScreen: React.FC<OwnerReportsScreenProps> = ({
             <button
               type="button"
               onClick={handleGenerateRealPdf}
+              disabled={pdfAction !== null}
               className="py-3.5 rounded-2xl border-2 border-emerald-700 text-emerald-800 text-xs font-bold flex items-center justify-center gap-1.5 bg-white"
             >
               <Download className="w-4 h-4" />
-              Unduh PDF
+              {pdfAction === 'download' ? 'Menyimpan...' : 'Unduh PDF'}
             </button>
             <button
               type="button"
-              onClick={() => {
-                window.print?.();
-              }}
+              onClick={handlePrintReport}
+              disabled={pdfAction !== null}
               className="py-3.5 rounded-2xl bg-pakujang-btn text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-md"
             >
               <Printer className="w-4 h-4" />
-              Cetak Laporan
+              {pdfAction === 'print' ? 'Menyiapkan...' : 'Cetak Laporan'}
             </button>
           </div>
         </div>
@@ -508,12 +592,12 @@ export const OwnerReportsScreen: React.FC<OwnerReportsScreenProps> = ({
             <div>
               <p className="text-xs text-lime-100">Total Pendapatan {period}</p>
               <p className="text-[28px] font-extrabold mt-1">{formatRupiah(revenue)}</p>
-              <p className="text-[10px] text-lime-200 mt-1">{orders.length} transaksi tercatat • +12,4%</p>
+              <p className="text-[10px] text-lime-200 mt-1">{periodOrders.length} transaksi aktif pada periode ini</p>
             </div>
             <BarChart3 className="w-8 h-8 text-lime-300" />
           </div>
           <div className="flex items-end gap-2 h-28 mt-5">
-            {chartByPeriod[period].map(([label, height]) => (
+            {chartBars.map(([label, height]) => (
               <div key={label} className="flex-1 flex flex-col items-center justify-end gap-1 h-full">
                 <div className="w-full max-w-8 bg-white/15 rounded-t-lg flex items-end h-[88px] overflow-hidden">
                   <div
@@ -596,19 +680,11 @@ export const OwnerReportsScreen: React.FC<OwnerReportsScreenProps> = ({
         <div className="space-y-2">
           <button
             type="button"
-            onClick={handleGenerateRealPdf}
-            className="w-full py-3.5 rounded-2xl bg-pakujang-btn text-white text-sm font-bold shadow-lg flex items-center justify-center gap-2 active:scale-[0.99] transition"
-          >
-            <Download className="w-4 h-4" />
-            Unduh PDF / Cetak Laporan
-          </button>
-          <button
-            type="button"
             onClick={() => setSubView({ type: 'printPreview' })}
-            className="w-full py-2.5 rounded-2xl bg-white border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-emerald-50 transition"
+            className="w-full py-3.5 rounded-2xl bg-pakujang-btn text-white text-sm font-bold shadow-lg flex items-center justify-center gap-2 hover:bg-emerald-800 active:scale-[0.97] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2"
           >
-            <FileText className="w-3.5 h-3.5" />
-            Pratinjau & Cetak di Aplikasi
+            <FileText className="w-4 h-4" />
+            Lihat, Unduh & Cetak Laporan
           </button>
         </div>
       </div>

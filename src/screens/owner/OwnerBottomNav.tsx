@@ -1,18 +1,20 @@
 import React from 'react';
-import { LayoutDashboard, Package, ClipboardList, BarChart3 } from 'lucide-react';
+import { LayoutDashboard, Package, ClipboardList, BarChart3, BadgeCheck } from 'lucide-react';
 
-export type OwnerTab = 'dashboard' | 'products' | 'orders' | 'reports';
+export type OwnerTab = 'dashboard' | 'products' | 'orders' | 'returns' | 'reports';
 
 interface OwnerBottomNavProps {
   activeTab: OwnerTab;
   onChange: (tab: OwnerTab) => void;
   pendingCount: number;
+  pendingReturnCount: number;
 }
 
 export const OwnerBottomNav: React.FC<OwnerBottomNavProps> = ({
   activeTab,
   onChange,
   pendingCount,
+  pendingReturnCount,
 }) => {
   const items: { id: OwnerTab; label: string; icon: React.ReactNode; badge?: number }[] = [
     { id: 'dashboard', label: 'Ringkasan', icon: <LayoutDashboard className="w-5 h-5" /> },
@@ -21,6 +23,12 @@ export const OwnerBottomNav: React.FC<OwnerBottomNavProps> = ({
       label: 'Pesanan',
       icon: <ClipboardList className="w-5 h-5" />,
       badge: pendingCount,
+    },
+    {
+      id: 'returns',
+      label: 'ACC Retur',
+      icon: <BadgeCheck className="w-5 h-5" />,
+      badge: pendingReturnCount,
     },
     { id: 'products', label: 'Produk', icon: <Package className="w-5 h-5" /> },
     { id: 'reports', label: 'Laporan', icon: <BarChart3 className="w-5 h-5" /> },

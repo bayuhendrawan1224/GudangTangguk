@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { Order, OrderStatus } from '../../types';
 import { formatRupiah } from '../../utils/format';
+import { getPaymentHoldLabel, isBriPaymentApproved } from '../../utils/orderPayment';
 
 const steps: { status: OrderStatus; label: string; Icon: React.ElementType }[] = [
   { status: 'Diproses', label: 'Diproses', Icon: Clock3 },
@@ -34,6 +35,7 @@ const reasons = [
 
 interface Props {
   orders: Order[];
+  focusOrderId?: string | null;
   onBack: () => void;
   onOpenReturn: (order: Order) => void;
   onResumePayment: (order: Order) => void;
@@ -47,6 +49,7 @@ const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 
 export const OrderTrackingScreen: React.FC<Props> = ({
   orders,
+  focusOrderId,
   onBack,
   onOpenReturn,
   onResumePayment,
@@ -60,14 +63,14 @@ export const OrderTrackingScreen: React.FC<Props> = ({
   const [deleteTarget, setDeleteTarget] = useState<Order | null>(null);
   const [reason, setReason] = useState(reasons[0]);
   const [customReason, setCustomReason] = useState('');
+  const focusedOrderRef = useRef<string | null>(null);
 
   // Filter out manually hidden or auto-archived (>24h after delivery without pending return)
   const activeTrackingOrders = orders.filter((o) => {
     if (o.hiddenFromTracking) return false;
-    const hasPendingReturn = o.returnRequest?.status === 'Menunggu ACC Pemilik';
     if (
       o.status === 'Sampai' &&
-      !hasPendingReturn &&
+      !o.returnRequest &&
       o.deliveredAt &&
       Date.now() - o.deliveredAt >= TWENTY_FOUR_HOURS_MS
     ) {
@@ -84,6 +87,14 @@ export const OrderTrackingScreen: React.FC<Props> = ({
     filter === 'Belum Bayar'
       ? activeTrackingOrders.filter((o) => o.paymentStatus === 'Belum Bayar' && !o.cancelled)
       : activeTrackingOrders;
+
+  useEffect(() => {
+    if (!focusOrderId || focusedOrderRef.current === focusOrderId) return;
+    const element = document.getElementById(`buyer-order-${focusOrderId}`);
+    if (!element) return;
+    element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    focusedOrderRef.current = focusOrderId;
+  }, [focusOrderId, visible]);
 
   const confirmCancel = () => {
     if (!cancelOrder) return;
@@ -161,12 +172,14 @@ export const OrderTrackingScreen: React.FC<Props> = ({
         ) : (
           visible.map((order) => {
             const currentStepIdx = steps.findIndex((s) => s.status === order.status);
+            const paymentHoldLabel = getPaymentHoldLabel(order);
             const canRemoveFromTracking =
-              order.status === 'Sampai' &&
+              (order.cancelled || order.status === 'Sampai') &&
               order.returnRequest?.status !== 'Menunggu ACC Pemilik';
             return (
               <div
                 key={order.id}
+                id={`buyer-order-${order.id}`}
                 className="bg-white rounded-[22px] p-4 card-shadow border border-emerald-50 space-y-3.5"
               >
                 {/* Order Header */}
@@ -176,7 +189,7 @@ export const OrderTrackingScreen: React.FC<Props> = ({
                       Pesanan #{order.id} • {order.city}
                     </p>
                     <p className="text-sm font-extrabold text-[#1E293B] mt-0.5">
-                      {order.cancelled ? 'Pesanan Dibatalkan' : order.status}
+                      {order.cancelled ? 'Pesanan Dibatalkan' : paymentHoldLabel || order.status}
                     </p>
                     <p className="text-[10px] text-slate-500 mt-0.5">
                       {order.createdAt} • {order.shippingMethod}
@@ -191,11 +204,12 @@ export const OrderTrackingScreen: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => setDeleteTarget(order)}
-                          className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-red-50 text-slate-500 hover:text-red-600 flex items-center justify-center transition"
-                          title="Hapus dari Tracking"
-                          aria-label="Hapus dari Tracking"
+                          className="px-2 h-7 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 flex items-center justify-center gap-1 transition"
+                          title="Hapus dari daftar pesanan"
+                          aria-label="Hapus dari daftar pesanan"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
+                          <span className="text-[9px] font-bold">Hapus</span>
                         </button>
                       )}
                     </div>
@@ -203,6 +217,8 @@ export const OrderTrackingScreen: React.FC<Props> = ({
                       className={`inline-block mt-1 text-[9px] font-bold px-2 py-0.5 rounded-full ${
                         order.paymentStatus === 'Belum Bayar'
                           ? 'bg-red-100 text-red-700'
+                          : order.paymentStatus === 'Menunggu Verifikasi'
+                          ? 'bg-amber-100 text-amber-800'
                           : 'bg-emerald-100 text-emerald-800'
                       }`}
                     >
@@ -238,6 +254,12 @@ export const OrderTrackingScreen: React.FC<Props> = ({
                   </div>
                 )}
 
+                {order.paymentStatus === 'Menunggu Verifikasi' && !order.cancelled && (
+                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-[10px] font-semibold text-amber-900">
+                    Bukti transfer sudah dikirim. Menunggu pemilik memeriksa dan menyetujui pembayaran.
+                  </div>
+                )}
+
                 {/* Unpaid Resume Prompt */}
                 {order.paymentStatus === 'Belum Bayar' && !order.cancelled && (
                   <div className="bg-amber-50 border border-amber-200 rounded-xl p-3">
@@ -255,7 +277,19 @@ export const OrderTrackingScreen: React.FC<Props> = ({
                 )}
 
                 {/* Strictly Read-Only 4-Step Delivery Stepper */}
-                {!order.cancelled && (
+                {!order.cancelled && !isBriPaymentApproved(order) && (
+                  <div className="pt-1 rounded-xl bg-amber-50 border border-amber-200 p-3">
+                    <p className="text-[11px] font-extrabold text-amber-900">
+                      {order.paymentStatus === 'Menunggu Verifikasi'
+                        ? 'Bukti pembayaran menunggu ACC pemilik'
+                        : 'Menunggu pembayaran'}
+                    </p>
+                    <p className="text-[10px] text-amber-800 mt-1">
+                      Pesanan belum mulai diproses. Pemilik akan memulai proses setelah pembayaran dikonfirmasi.
+                    </p>
+                  </div>
+                )}
+                {!order.cancelled && isBriPaymentApproved(order) && (
                   <div
                     className="pt-1 select-none"
                     aria-label={`Status pengiriman: ${order.status}`}
@@ -349,25 +383,16 @@ export const OrderTrackingScreen: React.FC<Props> = ({
                     )}
 
                   {!order.cancelled && order.status === 'Sampai' && (
-                    <div className="space-y-2">
-                      <button
-                        type="button"
-                        onClick={() => setCancelOrder(order)}
-                        className="w-full py-2.5 rounded-xl border border-red-200 text-red-600 text-xs font-bold hover:bg-red-50 transition"
-                      >
-                        Batalkan / Ajukan Pengembalian
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onOpenReturn(order)}
-                        className="w-full py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold flex items-center justify-center gap-2"
-                      >
-                        <RotateCcw className="w-4 h-4" />
-                        {order.returnRequest
-                          ? `Lihat Status Retur (${order.returnRequest.status})`
-                          : 'Ajukan Retur dengan Foto Bukti'}
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onOpenReturn(order)}
+                      className="w-full py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold flex items-center justify-center gap-2"
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                      {order.returnRequest
+                        ? `Lihat Status Retur (${order.returnRequest.status})`
+                        : 'Ajukan Retur dengan Foto Bukti'}
+                    </button>
                   )}
                 </div>
               </div>
@@ -441,10 +466,10 @@ export const OrderTrackingScreen: React.FC<Props> = ({
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h2 className="text-base font-extrabold text-[#1E293B]">
-                  Hapus dari Tracking?
+                  Hapus dari daftar pesanan?
                 </h2>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Pesanan #{deleteTarget.id} sudah selesai (Sampai).
+                  Pesanan #{deleteTarget.id} sudah selesai atau dibatalkan.
                 </p>
               </div>
               <button
@@ -456,7 +481,7 @@ export const OrderTrackingScreen: React.FC<Props> = ({
               </button>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed bg-[#F4F9F4] p-3 rounded-xl border border-emerald-100">
-              Kartu ini akan dihapus dari daftar tracking aktif <strong>Pesanan Saya</strong>, namun bukti pembayaran tetap tersimpan di <strong>Riwayat Transaksi</strong>.
+              Pesanan hanya disembunyikan dari daftar <strong>Pesanan Saya</strong>. Data transaksi dan bukti pembayaran tetap tersimpan di <strong>Riwayat Transaksi</strong> serta laporan pemilik.
             </p>
             <div className="grid grid-cols-2 gap-2.5 pt-1">
               <button
@@ -474,7 +499,7 @@ export const OrderTrackingScreen: React.FC<Props> = ({
                 }}
                 className="py-3 rounded-xl bg-red-600 text-white text-xs font-bold shadow-sm"
               >
-                Hapus dari Tracking
+                Hapus dari Daftar Pesanan
               </button>
             </div>
           </div>

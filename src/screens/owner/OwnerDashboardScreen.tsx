@@ -5,7 +5,7 @@ import {
   Package,
   Calculator,
   Hammer,
-  RotateCcw,
+  BadgeCheck,
   Truck,
   Plus,
   LogOut,
@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { Order, Product } from '../../types';
 import { formatRupiah } from '../../utils/format';
+import { isBriPaymentApproved } from '../../utils/orderPayment';
 import { OwnerTab } from './OwnerBottomNav';
 
 interface OwnerDashboardScreenProps {
@@ -24,7 +25,6 @@ interface OwnerDashboardScreenProps {
   onOpenCalculator: () => void;
   onAddProduct: () => void;
   onLogout: () => void;
-  onResetData?: () => void;
 }
 
 export const OwnerDashboardScreen: React.FC<OwnerDashboardScreenProps> = ({
@@ -36,10 +36,27 @@ export const OwnerDashboardScreen: React.FC<OwnerDashboardScreenProps> = ({
   onOpenCalculator,
   onAddProduct,
   onLogout,
-  onResetData,
 }) => {
-  const todayRevenue = 850000;
-  const pending = orders.filter((o) => o.status !== 'Sampai').length;
+  const activeNonCancelled = orders.filter((o) => !o.cancelled);
+  const now = new Date();
+  const todayRevenue = activeNonCancelled
+    .filter((o) => {
+      if (o.createdAtIso) {
+        const d = new Date(o.createdAtIso);
+        return (
+          d.getFullYear() === now.getFullYear() &&
+          d.getMonth() === now.getMonth() &&
+          d.getDate() === now.getDate()
+        );
+      }
+      const label = o.createdAt.toLowerCase();
+      return label.includes('hari ini') || label === 'baru saja';
+    })
+    .reduce((sum, o) => sum + o.total, 0);
+  const totalRevenue = activeNonCancelled.reduce((sum, o) => sum + o.total, 0);
+  const pending = orders.filter(
+    (o) => o.status !== 'Sampai' && !o.cancelled && isBriPaymentApproved(o)
+  ).length;
   const returns = orders.filter((o) => o.returnRequest?.status === 'Menunggu ACC Pemilik').length;
 
   const menus = [
@@ -47,7 +64,7 @@ export const OwnerDashboardScreen: React.FC<OwnerDashboardScreenProps> = ({
     { label: 'Kelola Produk', note: `${products.length} produk`, icon: Package, action: () => onNavigateTab('products') },
     { label: 'Kalkulasi Harga', note: 'Multi-skema harga', icon: Calculator, action: onOpenCalculator },
     { label: 'Antrean Produksi', note: `${pending} perlu diproses`, icon: Hammer, action: () => onNavigateTab('orders') },
-    { label: 'ACC Retur & Komplain', note: `${returns} menunggu ACC`, icon: RotateCcw, action: () => onNavigateTab('orders') },
+    { label: 'ACC Retur & Komplain', note: `${returns} menunggu ACC`, icon: BadgeCheck, action: () => onNavigateTab('returns') },
     { label: 'Pesanan & Pengantar', note: 'Atur kurir & status', icon: Truck, action: () => onNavigateTab('orders') },
   ];
 
@@ -87,7 +104,7 @@ export const OwnerDashboardScreen: React.FC<OwnerDashboardScreenProps> = ({
               <p className="text-[26px] font-extrabold mt-1">{formatRupiah(todayRevenue)}</p>
               <div className="flex items-center gap-1 text-[11px] text-lime-200 mt-1">
                 <TrendingUp className="w-3.5 h-3.5" />
-                <span>Naik 12% dari kemarin</span>
+                <span>Total semua pesanan: {formatRupiah(totalRevenue)}</span>
               </div>
             </div>
             <BarChart3 className="w-10 h-10 text-lime-200/80" />
@@ -117,17 +134,6 @@ export const OwnerDashboardScreen: React.FC<OwnerDashboardScreenProps> = ({
           Tambah Produk Baru
         </button>
 
-        {onResetData && (
-          <div className="text-center pt-1">
-            <button
-              type="button"
-              onClick={onResetData}
-              className="text-[11px] font-medium text-slate-400 hover:text-slate-600 transition"
-            >
-              Reset Data Awal
-            </button>
-          </div>
-        )}
       </div>
     </div>
   );

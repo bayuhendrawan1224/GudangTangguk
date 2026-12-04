@@ -1,5 +1,4 @@
 import React from 'react';
-import { Wifi, Battery, Signal } from 'lucide-react';
 
 interface MobileShellProps {
   children: React.ReactNode;
@@ -10,20 +9,10 @@ interface MobileShellProps {
 export const MobileShell: React.FC<MobileShellProps> = ({ children, bottomNav, toast }) => {
   return (
     <div className="print-shell-outer min-h-screen w-full bg-[#dce8dc] flex justify-center items-start sm:py-4">
-      <div className="print-shell-frame w-full max-w-[430px] h-dvh sm:h-[844px] sm:max-h-[92vh] sm:rounded-[34px] bg-[#F4F9F4] relative shadow-2xl overflow-hidden flex flex-col border border-emerald-950/10">
-        {/* Android Status Bar */}
-        <div className="print:hidden h-7 px-5 flex items-center justify-between text-[11px] font-semibold text-white bg-[#14532D] z-30 shrink-0 select-none">
-          <span>09:41</span>
-          <div className="flex items-center gap-1.5">
-            <Signal className="w-3.5 h-3.5" />
-            <Wifi className="w-3.5 h-3.5" />
-            <Battery className="w-4 h-4" />
-          </div>
-        </div>
-
+      <div className="print-shell-frame w-full max-w-[430px] h-dvh min-h-0 sm:h-[844px] sm:max-h-[92vh] sm:rounded-[34px] bg-[#F4F9F4] relative shadow-2xl overflow-hidden flex flex-col border border-emerald-950/10">
         {/* Main Scrollable Content */}
         <div
-          className={`print-shell-scroll flex-1 overflow-y-auto no-scrollbar relative flex flex-col ${
+          className={`print-shell-scroll flex-1 min-h-0 overflow-y-auto no-scrollbar relative flex flex-col ${
             bottomNav ? 'pb-4' : ''
           }`}
         >

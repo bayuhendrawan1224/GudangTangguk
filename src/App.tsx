@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { LocalNotifications } from '@capacitor/local-notifications';
 import { MobileShell } from './components/MobileShell';
 import { CallModal, CallTarget } from './components/CallModal';
 import { NotificationDrawer } from './components/NotificationDrawer';
@@ -25,11 +27,39 @@ import {
   INITIAL_PRODUCTS,
 } from './data/initialData';
 import {
-  clearAllStorage,
   loadFromStorage,
+  removeLegacyBuyerCredentials,
   saveToStorage,
   STORAGE_KEYS,
 } from './utils/storage';
+import {
+  createOrderInSupabase,
+  deleteProductFromSupabase,
+  isSupabaseConfigured,
+  loadBuyerSettings,
+  loadOrders,
+  loadProducts,
+  restoreSupabaseSession,
+  saveBuyerSetting,
+  saveProductToSupabase,
+  signOutFromSupabase,
+  subscribeToDatabaseChanges,
+  updateBuyerOrderInSupabase,
+  updateOwnerOrderInSupabase,
+  updateSupabasePassword,
+  updateSupabaseProfile,
+} from './utils/supabase';
+import {
+  removeExpiredNativeNotifications,
+  requestNativeNotificationPermission,
+  showNativeNotifications,
+} from './utils/nativeNotifications';
+import {
+  isNotificationExpired,
+  isBuyerOrderHistoryExpired,
+  ORDER_RETENTION_MS,
+} from './utils/orderRetention';
+import { isBriPaymentApproved } from './utils/orderPayment';
 import {
   AppNotification,
   BuyerNotificationPrefs,
@@ -41,29 +71,6 @@ import {
   SavedAddress,
   UserAccount,
 } from './types';
-
-const DEFAULT_ADDRESSES: SavedAddress[] = [
-  {
-    id: 'addr-1',
-    label: 'Rumah Utama',
-    recipientName: 'Budi Santoso',
-    phone: '0812-7654-3210',
-    city: 'Pekanbaru',
-    address: 'Jl. HR. Soebrantas Km 12, Panam',
-    landmark: 'Dekat Masjid Al-Ikhlas',
-    isPrimary: true,
-  },
-  {
-    id: 'addr-2',
-    label: 'Kolam Budidaya',
-    recipientName: 'Budi Santoso',
-    phone: '0812-7654-3210',
-    city: 'Bangkinang',
-    address: 'Jl. Lintas Kampar Km 4, Desa Salo',
-    landmark: 'Sebelah jembatan sungai',
-    isPrimary: false,
-  },
-];
 
 const DEFAULT_NOTIF_PREFS: BuyerNotificationPrefs = {
   orderStatus: true,
@@ -79,6 +86,57 @@ const DEFAULT_SECURITY_PREFS: BuyerSecurityPrefs = {
   lastPasswordChange: 'Diperbarui 30 hari lalu',
 };
 
+interface OrderNotificationSnapshot {
+  id: string;
+  status: Order['status'];
+  paymentStatus: Order['paymentStatus'];
+  hasPaymentProof: boolean;
+  paymentProofSubmittedAt?: string;
+  returnRequest?: Pick<ReturnRequest, 'status' | 'createdAt' | 'reason'>;
+  cancelled?: boolean;
+}
+
+interface NotificationRoute {
+  orderId?: string;
+  target?: AppNotification['target'];
+  title?: string;
+  notificationId?: string;
+}
+
+function toOrderNotificationSnapshot(order: Order): OrderNotificationSnapshot {
+  return {
+    id: order.id,
+    status: order.status,
+    paymentStatus: order.paymentStatus,
+    hasPaymentProof: Boolean(order.paymentProofImage),
+    paymentProofSubmittedAt: order.paymentProofSubmittedAt,
+    returnRequest: order.returnRequest
+      ? {
+          status: order.returnRequest.status,
+          createdAt: order.returnRequest.createdAt,
+          reason: order.returnRequest.reason,
+        }
+      : undefined,
+    cancelled: order.cancelled,
+  };
+}
+
+function defaultAddressesFor(account: UserAccount): SavedAddress[] {
+  if (!account.address || !account.city) return [];
+  return [
+    {
+      id: `address-${account.id}`,
+      label: 'Alamat Utama',
+      recipientName: account.name,
+      phone: account.contact,
+      city: account.city,
+      address: account.address,
+      landmark: '',
+      isPrimary: true,
+    },
+  ];
+}
+
 export default function App() {
   const [user, setUser] = useState<UserAccount | null>(null);
   const [products, setProducts] = useState<Product[]>(() =>
@@ -90,9 +148,12 @@ export default function App() {
   const [notifications, setNotifications] = useState<AppNotification[]>(() =>
     loadFromStorage(STORAGE_KEYS.NOTIFICATIONS, INITIAL_NOTIFICATIONS)
   );
-  const [registeredBuyers, setRegisteredBuyers] = useState<
-    Array<{ account: UserAccount; password: string }>
-  >(() => loadFromStorage(STORAGE_KEYS.REGISTERED_BUYERS, []));
+  const [focusBuyerOrderId, setFocusBuyerOrderId] = useState<string | null>(null);
+  const [focusOwnerOrderId, setFocusOwnerOrderId] = useState<string | null>(null);
+  const [pendingNotificationRoute, setPendingNotificationRoute] =
+    useState<NotificationRoute | null>(null);
+  const [backendStatus, setBackendStatus] = useState<'loading' | 'online' | 'offline'>('loading');
+  const [backendMessage, setBackendMessage] = useState<string | null>(null);
 
   // Buyer state
   const [buyerTab, setBuyerTab] = useState<BuyerTab>('home');
@@ -103,23 +164,12 @@ export default function App() {
   const [isAccountSettingsOpen, setIsAccountSettingsOpen] = useState(false);
   const [isTransactionHistoryOpen, setIsTransactionHistoryOpen] = useState(false);
   const [favorites, setFavorites] = useState<string[]>([]);
-  const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>(() =>
-    loadFromStorage(STORAGE_KEYS.BUYER_ADDRESSES, DEFAULT_ADDRESSES)
-  );
-  const [buyerNotifPrefs, setBuyerNotifPrefs] = useState<BuyerNotificationPrefs>(() =>
-    loadFromStorage(STORAGE_KEYS.BUYER_NOTIF_PREFS, DEFAULT_NOTIF_PREFS)
-  );
-  const [buyerSecurityPrefs, setBuyerSecurityPrefs] = useState<BuyerSecurityPrefs>(() =>
-    loadFromStorage(STORAGE_KEYS.BUYER_SECURITY_PREFS, DEFAULT_SECURITY_PREFS)
-  );
-  const [cart, setCart] = useState<CartItem[]>([
-    {
-      productId: 'prod-1',
-      variantLabel: 'Ukuran L (45 cm)',
-      unitPrice: 45000,
-      quantity: 1,
-    },
-  ]);
+  const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
+  const [buyerNotifPrefs, setBuyerNotifPrefs] =
+    useState<BuyerNotificationPrefs>(DEFAULT_NOTIF_PREFS);
+  const [buyerSecurityPrefs, setBuyerSecurityPrefs] =
+    useState<BuyerSecurityPrefs>(DEFAULT_SECURITY_PREFS);
+  const [cart, setCart] = useState<CartItem[]>([]);
 
   // Owner state
   const [ownerTab, setOwnerTab] = useState<OwnerTab>('dashboard');
@@ -130,6 +180,187 @@ export default function App() {
   const [callTarget, setCallTarget] = useState<CallTarget | null>(null);
   const [notifOpen, setNotifOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const ordersRef = useRef<Order[]>(orders);
+  ordersRef.current = orders;
+  const notificationsRef = useRef<AppNotification[]>(notifications);
+  notificationsRef.current = notifications;
+  const nativeNotificationsReadyRef = useRef(false);
+  const pendingNativeNotificationsRef = useRef<AppNotification[]>([]);
+
+  const showToast = useCallback((msg: string) => setToast(msg), []);
+
+  const navigateToNotification = useCallback(
+    (route: NotificationRoute) => {
+      if (!user) {
+        setPendingNotificationRoute(route);
+        return;
+      }
+
+      setNotifOpen(false);
+      if (route.notificationId) {
+        const updatedNotifications = notificationsRef.current.map((notification) =>
+          notification.id === route.notificationId
+            ? { ...notification, read: true }
+            : notification
+        );
+        notificationsRef.current = updatedNotifications;
+        setNotifications(updatedNotifications);
+      }
+
+      const orderId =
+        route.orderId ?? route.title?.match(/#([^\s]+)/)?.[1] ?? null;
+      if (user.role === 'owner') {
+        const target =
+          route.target ??
+          (route.title?.toLowerCase().includes('retur')
+            ? 'owner-returns'
+            : 'owner-orders');
+        setFocusOwnerOrderId(orderId);
+        setOwnerTab(target === 'owner-returns' ? 'returns' : 'orders');
+      } else {
+        setFocusBuyerOrderId(orderId);
+        setBuyerTab('orders');
+      }
+    },
+    [user]
+  );
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let active = true;
+    let listener: { remove: () => Promise<void> } | undefined;
+    void LocalNotifications.addListener(
+      'localNotificationActionPerformed',
+      ({ notification }) => {
+        const extra = notification.extra as
+          | {
+              appNotificationId?: string;
+              orderId?: string;
+              target?: AppNotification['target'];
+            }
+          | undefined;
+        const storedNotification = notificationsRef.current.find(
+          (item) => item.id === extra?.appNotificationId
+        );
+        const title = notification.title ?? storedNotification?.title;
+        const target =
+          extra?.target ??
+          storedNotification?.target ??
+          (storedNotification?.role === 'owner'
+            ? title?.toLowerCase().includes('retur')
+              ? 'owner-returns'
+              : 'owner-orders'
+            : 'buyer-orders');
+        navigateToNotification({
+          notificationId: extra?.appNotificationId,
+          orderId:
+            extra?.orderId ??
+            storedNotification?.orderId ??
+            title?.match(/#([^\s]+)/)?.[1],
+          target,
+          title,
+        });
+      }
+    )
+      .then((handle) => {
+        listener = handle;
+        if (!active) void handle.remove();
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          showToast(
+            `Gagal mengaktifkan tombol notifikasi: ${
+              error instanceof Error ? error.message : 'Kesalahan tidak diketahui.'
+            }`
+          );
+        }
+      });
+
+    return () => {
+      active = false;
+      if (listener) void listener.remove();
+    };
+  }, [navigateToNotification, showToast]);
+
+  useEffect(() => {
+    if (!user || !pendingNotificationRoute) return;
+    const route = pendingNotificationRoute;
+    setPendingNotificationRoute(null);
+    navigateToNotification(route);
+  }, [user, pendingNotificationRoute, navigateToNotification]);
+
+  const deliverNativeNotifications = useCallback(
+    (freshNotifications: AppNotification[]) => {
+      if (!Capacitor.isNativePlatform() || freshNotifications.length === 0) return;
+      if (!nativeNotificationsReadyRef.current) {
+        const queuedIds = new Set(
+          pendingNativeNotificationsRef.current.map((notification) => notification.id)
+        );
+        pendingNativeNotificationsRef.current = [
+          ...pendingNativeNotificationsRef.current,
+          ...freshNotifications.filter((notification) => !queuedIds.has(notification.id)),
+        ];
+        return;
+      }
+      void showNativeNotifications(freshNotifications).catch((error: unknown) => {
+        showToast(
+          `Notifikasi HP gagal ditampilkan: ${
+            error instanceof Error ? error.message : 'Kesalahan tidak diketahui.'
+          }`
+        );
+      });
+    },
+    [showToast]
+  );
+
+  const initializeBackend = useCallback(async () => {
+    setBackendStatus('loading');
+    if (!isSupabaseConfigured) {
+      setBackendStatus('offline');
+      const message = 'Konfigurasikan URL dan publishable key Supabase di file .env.';
+      setBackendMessage(message);
+      setToast(message);
+      return;
+    }
+
+    try {
+      const account = await restoreSupabaseSession();
+      const [remoteProducts, remoteOrders, buyerSettings] = await Promise.all([
+        loadProducts(),
+        account ? loadOrders() : Promise.resolve([]),
+        account?.role === 'buyer'
+          ? loadBuyerSettings(account.id)
+          : Promise.resolve(null),
+      ]);
+      setProducts(remoteProducts);
+      setOrders(remoteOrders);
+      setNotifications((prev) =>
+        prev.filter((n) => !['notif-1', 'notif-2', 'notif-3'].includes(n.id))
+      );
+      if (account) {
+        setUser(account);
+        if (account.role === 'buyer') {
+          setSavedAddresses(buyerSettings?.addresses ?? defaultAddressesFor(account));
+          setBuyerNotifPrefs(buyerSettings?.notificationPrefs ?? DEFAULT_NOTIF_PREFS);
+          setBuyerSecurityPrefs(buyerSettings?.securityPrefs ?? DEFAULT_SECURITY_PREFS);
+        }
+      }
+      setBackendMessage(null);
+      setBackendStatus('online');
+    } catch (error: unknown) {
+      setBackendStatus('offline');
+      const msg = `Gagal menghubungkan Supabase. ${
+        error instanceof Error ? error.message : 'Kesalahan tidak diketahui.'
+      }`;
+      setBackendMessage(msg);
+      setToast(msg);
+    }
+  }, []);
+
+  useEffect(() => {
+    removeLegacyBuyerCredentials();
+    void initializeBackend();
+  }, [initializeBackend]);
 
   useEffect(() => {
     saveToStorage(STORAGE_KEYS.PRODUCTS, products);
@@ -144,20 +375,358 @@ export default function App() {
   }, [notifications]);
 
   useEffect(() => {
-    saveToStorage(STORAGE_KEYS.REGISTERED_BUYERS, registeredBuyers);
-  }, [registeredBuyers]);
+    if (notifications.every((notification) => typeof notification.createdAt === 'number')) {
+      return;
+    }
+    const now = Date.now();
+    setNotifications((previous) =>
+      previous.map((notification) =>
+        typeof notification.createdAt === 'number'
+          ? notification
+          : { ...notification, createdAt: now }
+      )
+    );
+  }, [notifications]);
 
   useEffect(() => {
-    saveToStorage(STORAGE_KEYS.BUYER_ADDRESSES, savedAddresses);
-  }, [savedAddresses]);
+    const cleanupExpiredData = () => {
+      const now = Date.now();
+      setNotifications((previous) => {
+        let changed = false;
+        const retained: AppNotification[] = [];
+        for (const notification of previous) {
+          const createdAt =
+            typeof notification.createdAt === 'number' ? notification.createdAt : now;
+          const datedNotification = { ...notification, createdAt };
+          if (isNotificationExpired(datedNotification, ordersRef.current, now)) {
+            changed = true;
+            continue;
+          }
+          if (notification.createdAt !== createdAt) {
+            changed = true;
+            retained.push({ ...notification, createdAt });
+          } else {
+            retained.push(notification);
+          }
+        }
+        return changed ? retained : previous;
+      });
+    };
+
+    cleanupExpiredData();
+    const interval = window.setInterval(cleanupExpiredData, 60 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, []);
+
+  // Keep products and orders synchronized with Supabase while online
+  useEffect(() => {
+    if (backendStatus !== 'online' || !user) return;
+    let active = true;
+    let hasInitialOrderSnapshot = false;
+    let orderRefreshRunning = false;
+    let orderRefreshQueued = false;
+    const snapshotStorageKey = `${STORAGE_KEYS.ORDER_NOTIFICATION_SNAPSHOT}:${user.id}`;
+
+    const publishIncomingNotifications = (incomingNotifs: AppNotification[]) => {
+      if (incomingNotifs.length === 0) return;
+      const existingIds = new Set(
+        notificationsRef.current.map((notification) => notification.id)
+      );
+      const freshNotifications = incomingNotifs.filter(
+        (notification) => !existingIds.has(notification.id)
+      );
+      if (freshNotifications.length === 0) return;
+      notificationsRef.current = [...freshNotifications, ...notificationsRef.current];
+      setNotifications((prev) => [...freshNotifications, ...prev]);
+      deliverNativeNotifications(freshNotifications);
+    };
+
+    const refreshProducts = async () => {
+      try {
+        const remote = await loadProducts();
+        if (active) setProducts(remote);
+      } catch {
+        // ignore transient background refresh errors
+      }
+    };
+
+    const refreshOrders = async () => {
+      if (orderRefreshRunning) {
+        orderRefreshQueued = true;
+        return;
+      }
+
+      orderRefreshRunning = true;
+      try {
+        do {
+          orderRefreshQueued = false;
+          const remote = await loadOrders();
+          if (!active) return;
+
+          const isInitialSnapshot = !hasInitialOrderSnapshot;
+          hasInitialOrderSnapshot = true;
+          const savedSnapshot = isInitialSnapshot
+            ? loadFromStorage<OrderNotificationSnapshot[] | null>(
+                snapshotStorageKey,
+                null
+              )
+            : null;
+          const previousMap = new Map(
+            (isInitialSnapshot
+              ? savedSnapshot ?? remote.map(toOrderNotificationSnapshot)
+              : ordersRef.current.map(toOrderNotificationSnapshot)
+            ).map((order) => [order.id, order])
+          );
+          const incomingNotifs: AppNotification[] = [];
+
+          if (isInitialSnapshot && !savedSnapshot) {
+            if (user.role === 'owner') {
+              for (const order of remote) {
+                if (order.status === 'Sampai' || order.cancelled) continue;
+                incomingNotifs.push({
+                  id: `notif-new-${order.id}`,
+                  role: 'owner',
+                  title: `Pesanan Baru #${order.id}`,
+                  message: `${order.buyerName} memesan ke ${order.city} (${order.shippingMethod}).`,
+                  time: 'Baru saja',
+                  read: false,
+                  orderId: order.id,
+                  target: 'owner-orders',
+                });
+              }
+            } else {
+              for (const order of remote) {
+                const returnStatus = order.returnRequest?.status;
+                if (
+                  returnStatus &&
+                  returnStatus !== 'Menunggu ACC Pemilik'
+                ) {
+                  incomingNotifs.push({
+                    id: `notif-ret-${order.id}-${order.returnRequest!.createdAt}-${returnStatus}`,
+                    role: 'buyer',
+                    title:
+                      returnStatus === 'Ditolak Pemilik'
+                        ? `Retur #${order.id} Belum Disetujui`
+                        : `Retur #${order.id} Disetujui`,
+                    message:
+                      returnStatus === 'Ditolak Pemilik'
+                        ? order.returnRequest!.resolutionNote ||
+                          'Silakan hubungi Pak Ujang untuk informasi lebih lanjut.'
+                        : `Pengajuan retur disetujui. ${
+                            order.returnRequest!.courierName
+                              ? `Kurir ${order.returnRequest!.courierName} siap menjemput barang.`
+                              : `Status retur: ${returnStatus}`
+                          }`,
+                    time: 'Baru saja',
+                    read: false,
+                    orderId: order.id,
+                    target: 'buyer-orders',
+                  });
+                }
+              }
+            }
+          }
+
+          for (const order of remote) {
+            const prev = previousMap.get(order.id);
+            if (user.role === 'owner') {
+              if (!prev) {
+                incomingNotifs.push({
+                  id: `notif-new-${order.id}`,
+                  role: 'owner',
+                  title: `Pesanan Baru #${order.id}`,
+                  message: `${order.buyerName} memesan ke ${order.city} (${order.shippingMethod}).`,
+                  time: 'Baru saja',
+                  read: false,
+                  orderId: order.id,
+                  target: 'owner-orders',
+                });
+              } else {
+                if (
+                  order.paymentProofImage &&
+                  (!prev.hasPaymentProof ||
+                    prev.paymentProofSubmittedAt !== order.paymentProofSubmittedAt)
+                ) {
+                  incomingNotifs.push({
+                    id: `notif-payment-proof-${order.id}-${order.paymentProofSubmittedAt ?? 'submitted'}`,
+                    role: 'owner',
+                    title: `Bukti Transfer #${order.id}`,
+                    message: `${order.buyerName} mengirim bukti pembayaran. Menunggu pemeriksaan pemilik.`,
+                    time: 'Baru saja',
+                    read: false,
+                    orderId: order.id,
+                    target: 'owner-orders',
+                  });
+                }
+                if (
+                  order.returnRequest?.status === 'Menunggu ACC Pemilik' &&
+                  prev.returnRequest?.status !== 'Menunggu ACC Pemilik'
+                ) {
+                  incomingNotifs.push({
+                    id: `notif-return-request-${order.id}-${order.returnRequest.createdAt}`,
+                    role: 'owner',
+                    title: `Komplain / Retur Baru #${order.id}`,
+                    message: `${order.buyerName} mengajukan retur: "${order.returnRequest.reason}"`,
+                    time: 'Baru saja',
+                    read: false,
+                    orderId: order.id,
+                    target: 'owner-returns',
+                  });
+                }
+                if (!prev.cancelled && order.cancelled) {
+                  incomingNotifs.push({
+                    id: `notif-cancel-${order.id}`,
+                    role: 'owner',
+                    title: `Pesanan #${order.id} Dibatalkan`,
+                    message: order.cancellationReason || 'Pembeli membatalkan pesanan.',
+                    time: 'Baru saja',
+                    read: false,
+                    orderId: order.id,
+                    target: 'owner-orders',
+                  });
+                }
+              }
+            } else if (prev) {
+              if (prev.paymentStatus !== order.paymentStatus) {
+                incomingNotifs.push({
+                  id: `notif-payment-status-${order.id}-${order.paymentStatus}`,
+                  role: 'buyer',
+                  title:
+                    order.paymentStatus === 'Sudah Bayar'
+                      ? `Pembayaran #${order.id} Disetujui`
+                      : `Status Pembayaran #${order.id}`,
+                  message:
+                    order.paymentStatus === 'Sudah Bayar'
+                      ? 'Bukti transfer berhasil dikonfirmasi pemilik. Mohon tunggu pesanan diproses.'
+                      : order.paymentStatus === 'Menunggu Verifikasi'
+                        ? 'Bukti transfer diterima dan sedang menunggu ACC pemilik.'
+                        : `Status pembayaran: ${order.paymentStatus}`,
+                  time: 'Baru saja',
+                  read: false,
+                  orderId: order.id,
+                  target: 'buyer-orders',
+                });
+              }
+              if (prev.status !== order.status) {
+                incomingNotifs.push({
+                  id: `notif-status-${order.id}-${order.status}`,
+                  role: 'buyer',
+                  title: `Update Pesanan #${order.id}`,
+                  message: `Status diperbarui menjadi: ${order.status}`,
+                  time: 'Baru saja',
+                  read: false,
+                  orderId: order.id,
+                  target: 'buyer-orders',
+                });
+              }
+              if (
+                order.returnRequest &&
+                prev.returnRequest?.status !== order.returnRequest.status
+              ) {
+                incomingNotifs.push({
+                  id: `notif-ret-${order.id}-${order.returnRequest.createdAt}-${order.returnRequest.status}`,
+                  role: 'buyer',
+                  title: `Update Retur #${order.id}`,
+                  message: `Status retur: ${order.returnRequest.status}`,
+                  time: 'Baru saja',
+                  read: false,
+                  orderId: order.id,
+                  target: 'buyer-orders',
+                });
+              }
+            }
+          }
+
+          publishIncomingNotifications(incomingNotifs);
+
+          ordersRef.current = remote;
+          setOrders(remote);
+          saveToStorage(
+            snapshotStorageKey,
+            remote.map(toOrderNotificationSnapshot)
+          );
+        } while (orderRefreshQueued && active);
+      } catch {
+        // ignore transient background refresh errors
+      } finally {
+        orderRefreshRunning = false;
+      }
+    };
+
+    const unsubscribe = subscribeToDatabaseChanges(
+      () => void refreshProducts(),
+      () => void refreshOrders()
+    );
+    void refreshOrders();
+    const onFocus = () => {
+      void refreshProducts();
+      void refreshOrders();
+    };
+    window.addEventListener('focus', onFocus);
+    const interval = setInterval(onFocus, 15000);
+
+    return () => {
+      active = false;
+      unsubscribe();
+      window.removeEventListener('focus', onFocus);
+      clearInterval(interval);
+    };
+  }, [backendStatus, user]);
 
   useEffect(() => {
-    saveToStorage(STORAGE_KEYS.BUYER_NOTIF_PREFS, buyerNotifPrefs);
-  }, [buyerNotifPrefs]);
+    if (!user || !Capacitor.isNativePlatform()) {
+      nativeNotificationsReadyRef.current = false;
+      return;
+    }
 
-  useEffect(() => {
-    saveToStorage(STORAGE_KEYS.BUYER_SECURITY_PREFS, buyerSecurityPrefs);
-  }, [buyerSecurityPrefs]);
+    let active = true;
+    const cleanupNativeNotifications = () => {
+      void removeExpiredNativeNotifications(
+        Date.now() - ORDER_RETENTION_MS,
+        ordersRef.current,
+        notificationsRef.current
+      ).catch((error: unknown) => {
+        if (active) {
+          showToast(
+            `Gagal membersihkan notifikasi lama: ${
+              error instanceof Error ? error.message : 'Kesalahan tidak diketahui.'
+            }`
+          );
+        }
+      });
+    };
+    cleanupNativeNotifications();
+    const cleanupInterval = window.setInterval(cleanupNativeNotifications, 60 * 60 * 1000);
+    nativeNotificationsReadyRef.current = false;
+    pendingNativeNotificationsRef.current = [];
+    void requestNativeNotificationPermission()
+      .then((granted) => {
+        if (!active) return;
+        nativeNotificationsReadyRef.current = granted;
+        if (!granted) {
+          showToast('Izin notifikasi ditolak. Aktifkan notifikasi Pak Ujang di Pengaturan Android.');
+        } else if (pendingNativeNotificationsRef.current.length > 0) {
+          const pendingNotifications = pendingNativeNotificationsRef.current;
+          pendingNativeNotificationsRef.current = [];
+          deliverNativeNotifications(pendingNotifications);
+        }
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        showToast(
+          `Gagal mengaktifkan notifikasi HP: ${
+            error instanceof Error ? error.message : 'Kesalahan tidak diketahui.'
+          }`
+        );
+      });
+
+    return () => {
+      active = false;
+      clearInterval(cleanupInterval);
+      nativeNotificationsReadyRef.current = false;
+      pendingNativeNotificationsRef.current = [];
+    };
+  }, [user?.id, showToast, deliverNativeNotifications]);
 
   useEffect(() => {
     if (!toast) return;
@@ -165,21 +734,37 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  const showToast = (msg: string) => setToast(msg);
-
-  const handleResetAllData = () => {
-    clearAllStorage();
-    setProducts(INITIAL_PRODUCTS);
-    setOrders(INITIAL_ORDERS);
-    setNotifications(INITIAL_NOTIFICATIONS);
-    setRegisteredBuyers([]);
-    setSavedAddresses(DEFAULT_ADDRESSES);
-    setBuyerNotifPrefs(DEFAULT_NOTIF_PREFS);
-    setBuyerSecurityPrefs(DEFAULT_SECURITY_PREFS);
-    showToast('Data awal aplikasi berhasil dipulihkan');
-  };
-
-  const handleLogin = (account: UserAccount) => {
+  const handleLogin = async (account: UserAccount) => {
+    let remoteProducts: Product[];
+    let remoteOrders: Order[];
+    const buyerSettingsPromise =
+      account.role === 'buyer'
+        ? loadBuyerSettings(account.id)
+        : Promise.resolve(null);
+    let buyerSettings: Awaited<typeof buyerSettingsPromise>;
+    try {
+      [remoteProducts, remoteOrders, buyerSettings] = await Promise.all([
+        loadProducts(),
+        loadOrders(),
+        buyerSettingsPromise,
+      ]);
+    } catch (error) {
+      await signOutFromSupabase();
+      throw error;
+    }
+    setProducts(remoteProducts);
+    setOrders(remoteOrders);
+    setBackendStatus('online');
+    setBackendMessage(null);
+    setCart([]);
+    setFavorites([]);
+    if (account.role === 'buyer') {
+      setSavedAddresses(buyerSettings?.addresses ?? defaultAddressesFor(account));
+      setBuyerNotifPrefs(buyerSettings?.notificationPrefs ?? DEFAULT_NOTIF_PREFS);
+      setBuyerSecurityPrefs(buyerSettings?.securityPrefs ?? DEFAULT_SECURITY_PREFS);
+    } else {
+      setSavedAddresses([]);
+    }
     setUser(account);
     setSelectedProduct(null);
     setIsCheckoutOpen(false);
@@ -197,15 +782,33 @@ export default function App() {
   };
 
   const handleLogout = () => {
-    setUser(null);
-    setSelectedProduct(null);
-    setIsCheckoutOpen(false);
-    setReturnOrder(null);
-    setPaymentOrder(null);
-    setIsAccountSettingsOpen(false);
-    setIsTransactionHistoryOpen(false);
-    setNotifOpen(false);
-    showToast('Anda telah keluar dari akun');
+    signOutFromSupabase()
+      .then(async () => {
+        setUser(null);
+        setOrders([]);
+        setProducts([]);
+        setCart([]);
+        setFavorites([]);
+        setSavedAddresses([]);
+        setBuyerNotifPrefs(DEFAULT_NOTIF_PREFS);
+        setBuyerSecurityPrefs(DEFAULT_SECURITY_PREFS);
+        setProducts(await loadProducts());
+        setSelectedProduct(null);
+        setIsCheckoutOpen(false);
+        setReturnOrder(null);
+        setPaymentOrder(null);
+        setIsAccountSettingsOpen(false);
+        setIsTransactionHistoryOpen(false);
+        setNotifOpen(false);
+        showToast('Anda telah keluar dari akun');
+      })
+      .catch((error: unknown) => {
+        showToast(
+          `Gagal keluar dari Supabase: ${
+            error instanceof Error ? error.message : 'Kesalahan tidak diketahui.'
+          }`
+        );
+      });
   };
 
   const addToCart = (
@@ -258,7 +861,105 @@ export default function App() {
     showToast('Item dihapus dari keranjang');
   };
 
-  const handleCreateOrder = (newOrder: Order) => {
+  const persistBuyerOrderUpdate = async (
+    updatedOrder: Order,
+    successToast: string
+  ): Promise<boolean> => {
+    if (backendStatus !== 'online') {
+      showToast('Pengajuan belum terkirim ke pemilik. Hubungkan aplikasi ke Supabase lalu coba lagi.');
+      return false;
+    }
+
+    const prevOrders = ordersRef.current;
+    const optimisticOrders = prevOrders.map((order) =>
+      order.id === updatedOrder.id ? updatedOrder : order
+    );
+    ordersRef.current = optimisticOrders;
+    setOrders(optimisticOrders);
+    try {
+      await updateBuyerOrderInSupabase(updatedOrder);
+      showToast(successToast);
+      return true;
+    } catch (error: unknown) {
+      ordersRef.current = prevOrders;
+      setOrders(prevOrders);
+      showToast(
+        `Gagal menyimpan ke Supabase: ${
+          error instanceof Error ? error.message : 'Kesalahan tidak diketahui.'
+        }`
+      );
+      return false;
+    }
+  };
+
+  const persistOwnerOrderUpdate = (updatedOrder: Order, successToast: string) => {
+    const prevOrders = ordersRef.current;
+    setOrders((prev) => prev.map((o) => (o.id === updatedOrder.id ? updatedOrder : o)));
+    if (backendStatus === 'online') {
+      updateOwnerOrderInSupabase(updatedOrder)
+        .then(() => showToast(successToast))
+        .catch((error: unknown) => {
+          setOrders(prevOrders);
+          showToast(
+            `Gagal memperbarui pesanan ke Supabase: ${
+              error instanceof Error ? error.message : 'Kesalahan tidak diketahui.'
+            }`
+          );
+        });
+    } else {
+      showToast(successToast);
+    }
+  };
+
+  const persistOwnerProduct = (updatedProduct: Product, successToast: string) => {
+    const prevProducts = products;
+    setProducts((prev) => {
+      const exists = prev.some((p) => p.id === updatedProduct.id);
+      return exists
+        ? prev.map((p) => (p.id === updatedProduct.id ? updatedProduct : p))
+        : [updatedProduct, ...prev];
+    });
+    if (backendStatus === 'online') {
+      saveProductToSupabase(updatedProduct)
+        .then(() => showToast(successToast))
+        .catch((error: unknown) => {
+          setProducts(prevProducts);
+          showToast(
+            `Gagal menyimpan produk ke Supabase: ${
+              error instanceof Error ? error.message : 'Kesalahan tidak diketahui.'
+            }`
+          );
+        });
+    } else {
+      showToast(successToast);
+    }
+  };
+
+  const persistOwnerProductDelete = (productId: string) => {
+    const productToDelete = products.find((product) => product.id === productId);
+    if (!productToDelete) return;
+    const prevProducts = products;
+    setProducts((prev) => prev.filter((product) => product.id !== productId));
+    if (backendStatus === 'online') {
+      deleteProductFromSupabase(productId)
+        .then(() => showToast(`Produk "${productToDelete.name}" dihapus`))
+        .catch((error: unknown) => {
+          setProducts(prevProducts);
+          showToast(
+            `Gagal menghapus produk dari Supabase: ${
+              error instanceof Error ? error.message : 'Kesalahan tidak diketahui.'
+            }`
+          );
+        });
+    } else {
+      showToast(`Produk "${productToDelete.name}" dihapus`);
+    }
+  };
+
+  const handleCreateOrder = async (newOrder: Order) => {
+    if (backendStatus === 'online') {
+      await createOrderInSupabase(newOrder);
+    }
     setOrders((prev) => [newOrder, ...prev]);
     setCart([]);
     setNotifications((prev) => [
@@ -269,33 +970,46 @@ export default function App() {
         message: `${newOrder.buyerName} memesan ke ${newOrder.city} (${newOrder.shippingMethod}).`,
         time: 'Baru saja',
         read: false,
+        orderId: newOrder.id,
+        target: 'owner-orders',
       },
       ...prev,
     ]);
     showToast(`Pesanan #${newOrder.id} berhasil dibuat!`);
   };
 
-  const handleSubmitReturn = (orderId: string, request: ReturnRequest) => {
-    setOrders((prev) =>
-      prev.map((o) => (o.id === orderId ? { ...o, returnRequest: request } : o))
-    );
+  const handleSubmitReturn = async (orderId: string, request: ReturnRequest) => {
+    const current = ordersRef.current.find((o) => o.id === orderId);
+    if (!current) return;
+    const updatedOrder: Order = { ...current, returnRequest: request };
     setReturnOrder((prev) => (prev ? { ...prev, returnRequest: request } : null));
+    const saved = await persistBuyerOrderUpdate(
+      updatedOrder,
+      'Pengajuan retur berhasil dikirim ke Pemilik'
+    );
+    if (!saved) {
+      setReturnOrder((prev) => (prev?.id === orderId ? current : prev));
+      return;
+    }
     setNotifications((prev) => [
       {
-        id: `notif-${Date.now()}`,
+        id: `notif-return-request-${orderId}-${request.createdAt}`,
         role: 'owner',
-        title: `Pengajuan Retur #${orderId}`,
+        title: `Komplain / Retur Baru #${orderId}`,
         message: `Pembeli mengajukan retur: "${request.reason}"`,
         time: 'Baru saja',
         read: false,
+        orderId,
+        target: 'owner-returns',
       },
       ...prev,
     ]);
-    showToast('Pengajuan retur berhasil dikirim ke Pemilik');
   };
 
-  const handlePaymentPaid = (orderId: string) => {
-    const verifiedAt =
+  const handlePaymentPaid = (orderId: string, paymentProofImage: string) => {
+    const current = ordersRef.current.find((o) => o.id === orderId);
+    if (!current) return;
+    const submittedAt =
       new Date().toLocaleString('id-ID', {
         day: '2-digit',
         month: 'short',
@@ -303,40 +1017,40 @@ export default function App() {
         hour: '2-digit',
         minute: '2-digit',
       }) + ' WIB';
-    const transactionRef = `TRX-${orderId.replace('PU-', '')}${Math.floor(10 + Math.random() * 89)}`;
-    setOrders((prev) =>
-      prev.map((order) =>
-        order.id === orderId
-          ? {
-              ...order,
-              paymentStatus: 'Sudah Bayar',
-              paymentVerifiedAt: verifiedAt,
-              transactionRef,
-            }
-          : order
-      )
-    );
-    setPaymentOrder((prev) =>
-      prev?.id === orderId
-        ? {
-            ...prev,
-            paymentStatus: 'Sudah Bayar',
-            paymentVerifiedAt: verifiedAt,
-            transactionRef,
-          }
-        : prev
-    );
-    showToast(`Bukti pembayaran #${orderId} terverifikasi`);
+    const updatedOrder: Order = {
+      ...current,
+      paymentStatus: 'Menunggu Verifikasi',
+      paymentProofSubmittedAt: submittedAt,
+      paymentVerifiedAt: undefined,
+      transactionRef: undefined,
+      paymentProofImage,
+    };
+    setPaymentOrder((prev) => (prev?.id === orderId ? updatedOrder : prev));
+    setNotifications((prev) => [
+      {
+        id: `notif-payment-proof-${orderId}-${Date.now()}`,
+        role: 'owner',
+        title: `Bukti Transfer #${orderId}`,
+        message: `${current.buyerName} mengirim bukti pembayaran. Menunggu pemeriksaan pemilik.`,
+        time: 'Baru saja',
+        read: false,
+        orderId,
+        target: 'owner-orders',
+      },
+      ...prev,
+    ]);
+    persistBuyerOrderUpdate(updatedOrder, `Bukti transfer #${orderId} dikirim, menunggu ACC pemilik`);
   };
 
   const handleCancelOrder = (orderId: string, reason: string) => {
-    setOrders((prev) =>
-      prev.map((order) =>
-        order.id === orderId
-          ? { ...order, cancelled: true, cancellationReason: reason }
-          : order
-      )
-    );
+    const current = ordersRef.current.find((o) => o.id === orderId);
+    if (!current) return;
+    const updatedOrder: Order = {
+      ...current,
+      cancelled: true,
+      cancelledAt: Date.now(),
+      cancellationReason: reason,
+    };
     setNotifications((prev) => [
       {
         id: `notif-${Date.now()}`,
@@ -345,35 +1059,105 @@ export default function App() {
         message: reason,
         time: 'Baru saja',
         read: false,
+        orderId,
+        target: 'owner-orders',
       },
       ...prev,
     ]);
-    showToast(`Pesanan #${orderId} dibatalkan`);
+    persistBuyerOrderUpdate(updatedOrder, `Pesanan #${orderId} dibatalkan`);
   };
 
   const handleHideFromTracking = (orderId: string) => {
-    setOrders((prev) =>
-      prev.map((order) =>
-        order.id === orderId ? { ...order, hiddenFromTracking: true } : order
-      )
-    );
-    showToast(`Pesanan #${orderId} dihapus dari tracking`);
+    const current = ordersRef.current.find((o) => o.id === orderId);
+    if (!current) return;
+    if (
+      (!current.cancelled && current.status !== 'Sampai') ||
+      current.returnRequest?.status === 'Menunggu ACC Pemilik'
+    ) {
+      showToast('Hanya pesanan selesai atau dibatalkan yang dapat disembunyikan.');
+      return;
+    }
+    const updatedOrder: Order = { ...current, hiddenFromTracking: true };
+    persistBuyerOrderUpdate(updatedOrder, `Pesanan #${orderId} dihapus dari daftar`);
   };
 
   const handleOwnerUpdateOrder = (orderId: string, updates: Partial<Order>) => {
-    setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...updates } : o)));
+    const current = ordersRef.current.find((o) => o.id === orderId);
+    if (!current) return;
+    const paymentApproved =
+      current.paymentStatus === 'Menunggu Verifikasi' &&
+      updates.paymentStatus === 'Sudah Bayar';
+    if (
+      updates.status &&
+      !isBriPaymentApproved(current) &&
+      !(paymentApproved && updates.status === 'Diproses')
+    ) {
+      showToast('Pesanan BRI belum dibayar atau belum di-ACC. Setujui bukti pembayaran sebelum memulai proses pesanan.');
+      return;
+    }
+    const verifiedAt =
+      new Date().toLocaleString('id-ID', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      }) + ' WIB';
+    const transactionRef = paymentApproved
+      ? `TRX-${orderId.replace('PU-', '')}${Math.floor(10 + Math.random() * 89)}`
+      : undefined;
+    const updatedOrder: Order = {
+      ...current,
+      ...updates,
+      ...(paymentApproved
+        ? {
+            paymentVerifiedAt: verifiedAt,
+            transactionRef,
+          }
+        : {}),
+    };
     setNotifications((prev) => [
       {
         id: `notif-${Date.now()}`,
         role: 'buyer',
-        title: `Update Pesanan #${orderId}`,
-        message: `Status diperbarui: ${updates.status || 'Info pengiriman diperbarui'}`,
+        title: paymentApproved
+          ? `Pembayaran #${orderId} Disetujui`
+          : `Update Pesanan #${orderId}`,
+        message: paymentApproved
+          ? 'Bukti transfer berhasil dikonfirmasi pemilik. Mohon tunggu pesanan diproses.'
+          : `Status diperbarui: ${updates.status || 'Info pengiriman diperbarui'}`,
         time: 'Baru saja',
         read: false,
+        orderId,
+        target: 'buyer-orders',
       },
       ...prev,
     ]);
-    showToast(`Status pesanan #${orderId} disinkronkan ke Pembeli`);
+    persistOwnerOrderUpdate(
+      updatedOrder,
+      paymentApproved
+        ? `Pembayaran #${orderId} berhasil dikonfirmasi`
+        : `Status pesanan #${orderId} disinkronkan ke Pembeli`
+    );
+  };
+
+  const handleOwnerSetOrderHidden = (orderId: string, hidden: boolean) => {
+    const current = ordersRef.current.find((order) => order.id === orderId);
+    if (
+      !current ||
+      (!current.cancelled && current.status !== 'Sampai') ||
+      current.returnRequest?.status === 'Menunggu ACC Pemilik'
+    ) {
+      showToast('Hanya pesanan selesai atau dibatalkan tanpa retur yang menunggu ACC yang dapat disembunyikan.');
+      return;
+    }
+
+    persistOwnerOrderUpdate(
+      { ...current, hiddenFromOwner: hidden },
+      hidden
+        ? 'Pesanan disembunyikan dari daftar pemilik; laporan tetap tersimpan'
+        : 'Pesanan ditampilkan kembali'
+    );
   };
 
   const handleOwnerApproveReturn = (
@@ -383,23 +1167,20 @@ export default function App() {
     courierMethod: string,
     resolutionNote: string
   ) => {
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === orderId && o.returnRequest
-          ? {
-              ...o,
-              returnRequest: {
-                ...o.returnRequest,
-                status: 'Disetujui — Pengembalian via Kurir Lokal / Kargo',
-                courierName,
-                courierPhone,
-                courierMethod,
-                resolutionNote,
-              },
-            }
-          : o
-      )
-    );
+    const current = ordersRef.current.find((o) => o.id === orderId);
+    if (!current?.returnRequest) return;
+    const updatedOrder: Order = {
+      ...current,
+      returnRequest: {
+        ...current.returnRequest,
+        status: 'Disetujui — Pengembalian via Kurir Lokal / Kargo',
+        resolvedAt: new Date().toISOString(),
+        courierName,
+        courierPhone,
+        courierMethod,
+        resolutionNote,
+      },
+    };
     setNotifications((prev) => [
       {
         id: `notif-${Date.now()}`,
@@ -408,27 +1189,26 @@ export default function App() {
         message: `Kurir ${courierName} (${courierPhone}) siap menjemput barang retur.`,
         time: 'Baru saja',
         read: false,
+        orderId,
+        target: 'buyer-orders',
       },
       ...prev,
     ]);
-    showToast(`Retur #${orderId} disetujui & kurir ditugaskan`);
+    persistOwnerOrderUpdate(updatedOrder, `Retur #${orderId} disetujui & kurir ditugaskan`);
   };
 
   const handleOwnerRejectReturn = (orderId: string, resolutionNote: string) => {
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === orderId && o.returnRequest
-          ? {
-              ...o,
-              returnRequest: {
-                ...o.returnRequest,
-                status: 'Ditolak Pemilik',
-                resolutionNote,
-              },
-            }
-          : o
-      )
-    );
+    const current = ordersRef.current.find((o) => o.id === orderId);
+    if (!current?.returnRequest) return;
+    const updatedOrder: Order = {
+      ...current,
+      returnRequest: {
+        ...current.returnRequest,
+        status: 'Ditolak Pemilik',
+        resolvedAt: new Date().toISOString(),
+        resolutionNote,
+      },
+    };
     setNotifications((prev) => [
       {
         id: `notif-${Date.now()}`,
@@ -437,45 +1217,95 @@ export default function App() {
         message: resolutionNote || 'Silakan hubungi Pak Ujang untuk informasi lebih lanjut.',
         time: 'Baru saja',
         read: false,
+        orderId,
+        target: 'buyer-orders',
       },
       ...prev,
     ]);
-    showToast(`Pengajuan retur #${orderId} ditolak`);
+    persistOwnerOrderUpdate(updatedOrder, `Pengajuan retur #${orderId} ditolak`);
   };
 
-  const handleUpdateBuyerProfile = (updates: Partial<UserAccount>) => {
-    setUser((prev) => (prev ? { ...prev, ...updates } : null));
-    showToast('Profil pembeli berhasil diperbarui');
+  const handleUpdateBuyerProfile = async (updates: Partial<UserAccount>) => {
+    if (!user) return;
+    try {
+      if (backendStatus === 'online') {
+        await updateSupabaseProfile(user.id, updates);
+      }
+      setUser((prev) => (prev ? { ...prev, ...updates } : null));
+      showToast('Profil pembeli berhasil diperbarui');
+    } catch (error) {
+      showToast(
+        `Gagal memperbarui profil: ${
+          error instanceof Error ? error.message : 'Kesalahan tidak diketahui.'
+        }`
+      );
+    }
+  };
+
+  const persistBuyerSetting = (
+    key: 'buyer_addresses' | 'buyer_notification_prefs' | 'buyer_security_prefs',
+    value: SavedAddress[] | BuyerNotificationPrefs | BuyerSecurityPrefs
+  ) => {
+    if (backendStatus !== 'online' || user?.role !== 'buyer') return;
+    saveBuyerSetting(user.id, key, value).catch((error: unknown) => {
+      showToast(
+        `Gagal menyimpan pengaturan ke Supabase: ${
+          error instanceof Error ? error.message : 'Kesalahan tidak diketahui.'
+        }`
+      );
+    });
   };
 
   const handleSelectPrimaryAddress = (addressId: string) => {
-    setSavedAddresses((prev) =>
-      prev.map((a) => ({ ...a, isPrimary: a.id === addressId }))
-    );
-    const chosen = savedAddresses.find((a) => a.id === addressId);
-    if (chosen) {
+    const next = savedAddresses.map((a) => ({ ...a, isPrimary: a.id === addressId }));
+    setSavedAddresses(next);
+    persistBuyerSetting('buyer_addresses', next);
+    const chosen = next.find((a) => a.id === addressId);
+    if (chosen && user) {
       setUser((prev) =>
         prev ? { ...prev, address: chosen.address, city: chosen.city } : null
       );
+      if (backendStatus === 'online') {
+        void updateSupabaseProfile(user.id, { address: chosen.address, city: chosen.city }).catch(
+          () => {}
+        );
+      }
       showToast(`Alamat utama diubah ke ${chosen.label}`);
     }
   };
 
   const handleAddAddress = (addr: Omit<SavedAddress, 'id'>) => {
     const created: SavedAddress = { ...addr, id: `addr-${Date.now()}` };
-    setSavedAddresses((prev) => [
-      created,
-      ...prev.map((a) => ({ ...a, isPrimary: false })),
-    ]);
-    setUser((prev) =>
-      prev ? { ...prev, address: created.address, city: created.city } : null
-    );
+    const next = [created, ...savedAddresses.map((a) => ({ ...a, isPrimary: false }))];
+    setSavedAddresses(next);
+    persistBuyerSetting('buyer_addresses', next);
+    if (user) {
+      setUser((prev) =>
+        prev ? { ...prev, address: created.address, city: created.city } : null
+      );
+      if (backendStatus === 'online') {
+        void updateSupabaseProfile(user.id, {
+          address: created.address,
+          city: created.city,
+        }).catch(() => {});
+      }
+    }
     showToast('Alamat pengiriman baru disimpan sebagai utama');
   };
 
   const handleDeleteAddress = (addressId: string) => {
-    setSavedAddresses((prev) => prev.filter((a) => a.id !== addressId));
+    const next = savedAddresses.filter((a) => a.id !== addressId);
+    setSavedAddresses(next);
+    persistBuyerSetting('buyer_addresses', next);
     showToast('Alamat dihapus');
+  };
+
+  const handleChangePassword = async (currentPassword: string, newPassword: string) => {
+    if (!user) throw new Error('Pengguna belum masuk.');
+    if (backendStatus !== 'online') {
+      throw new Error('Tidak terhubung ke Supabase.');
+    }
+    await updateSupabasePassword(user.contact, currentPassword, newPassword);
   };
 
   const roleNotifications = user
@@ -497,8 +1327,9 @@ export default function App() {
     user?.role === 'buyer'
       ? orders.filter(
           (o) =>
-            o.buyerId === user.id ||
-            o.buyerContact?.toLowerCase() === user.contact.toLowerCase()
+            (o.buyerId === user.id ||
+              o.buyerContact?.toLowerCase() === user.contact.toLowerCase()) &&
+            !isBuyerOrderHistoryExpired(o)
         )
       : [];
 
@@ -507,6 +1338,9 @@ export default function App() {
   ).length;
   const ownerActiveOrderCount = orders.filter(
     (o) => o.status !== 'Sampai' && !o.cancelled
+  ).length;
+  const ownerPendingReturnCount = orders.filter(
+    (o) => o.returnRequest?.status === 'Menunggu ACC Pemilik'
   ).length;
 
   const showBuyerBottomNav =
@@ -536,8 +1370,19 @@ export default function App() {
         setOwnerTab(t);
       }}
       pendingCount={ownerActiveOrderCount}
+      pendingReturnCount={ownerPendingReturnCount}
     />
   ) : undefined;
+
+  if (backendStatus === 'loading') {
+    return (
+      <MobileShell>
+        <div className="flex flex-1 items-center justify-center bg-[#F4F9F4] text-sm font-semibold text-emerald-800">
+          Menghubungkan database...
+        </div>
+      </MobileShell>
+    );
+  }
 
   return (
     <MobileShell toast={toast} bottomNav={activeBottomNav}>
@@ -545,14 +1390,9 @@ export default function App() {
       {!user && (
         <LoginScreen
           onLogin={handleLogin}
-          registeredBuyers={registeredBuyers}
-          onRegisterBuyer={(acc, pwd) =>
-            setRegisteredBuyers((prev) => [
-              { account: acc, password: pwd },
-              ...prev.filter((b) => b.account.id !== acc.id),
-            ])
-          }
-          onResetData={handleResetAllData}
+          backendMessage={backendMessage ?? undefined}
+          isBackendOffline={backendStatus === 'offline'}
+          onRetryBackend={initializeBackend}
         />
       )}
 
@@ -578,16 +1418,17 @@ export default function App() {
               onDeleteAddress={handleDeleteAddress}
               onUpdateNotifPrefs={(prefs) => {
                 setBuyerNotifPrefs(prefs);
+                persistBuyerSetting('buyer_notification_prefs', prefs);
                 showToast('Pengaturan notifikasi disimpan');
               }}
               onUpdateSecurityPrefs={(prefs, pwdChanged) => {
                 setBuyerSecurityPrefs(prefs);
-                showToast(
-                  pwdChanged
-                    ? 'Kata sandi akun berhasil diperbarui'
-                    : 'Pengaturan keamanan akun diperbarui'
-                );
+                persistBuyerSetting('buyer_security_prefs', prefs);
+                if (!pwdChanged) {
+                  showToast('Pengaturan keamanan akun diperbarui');
+                }
               }}
+              onChangePassword={handleChangePassword}
             />
           ) : isTransactionHistoryOpen ? (
             <TransactionHistoryScreen
@@ -624,6 +1465,7 @@ export default function App() {
               user={user}
               cart={cart}
               products={products}
+              primaryAddress={savedAddresses.find((a) => a.isPrimary)}
               onBack={() => setIsCheckoutOpen(false)}
               onCreateOrder={handleCreateOrder}
               onProceedPayment={(order) => {
@@ -693,6 +1535,7 @@ export default function App() {
               {buyerTab === 'orders' && (
                 <OrderTrackingScreen
                   orders={buyerOrders}
+                  focusOrderId={focusBuyerOrderId}
                   onBack={() => setBuyerTab('home')}
                   onOpenReturn={(o) => setReturnOrder(o)}
                   onResumePayment={(order) => setPaymentOrder(order)}
@@ -749,7 +1592,6 @@ export default function App() {
                 setOwnerTab('products');
               }}
               onLogout={handleLogout}
-              onResetData={handleResetAllData}
             />
           )}
           {ownerTab === 'products' && (
@@ -757,28 +1599,46 @@ export default function App() {
               products={products}
               showCalculatorInitial={openCalcOnProducts}
               openAddInitial={openAddOnProducts}
-              onToggleActive={(id) =>
-                setProducts((prev) =>
-                  prev.map((p) => (p.id === id ? { ...p, isActive: !p.isActive } : p))
-                )
-              }
+              onToggleActive={(id) => {
+                const target = products.find((p) => p.id === id);
+                if (!target) return;
+                const updated = { ...target, isActive: !target.isActive };
+                persistOwnerProduct(
+                  updated,
+                  updated.isActive ? `Produk "${updated.name}" diaktifkan` : `Produk "${updated.name}" dinonaktifkan`
+                );
+              }}
               onAddProduct={(prod) => {
-                setProducts((prev) => [prod, ...prev]);
-                showToast(`Produk "${prod.name}" ditambahkan`);
+                persistOwnerProduct(prod, `Produk "${prod.name}" ditambahkan`);
               }}
               onUpdateProduct={(id, updates) => {
-                setProducts((prev) =>
-                  prev.map((p) => (p.id === id ? { ...p, ...updates } : p))
-                );
-                showToast('Perubahan produk berhasil disimpan');
+                const target = products.find((p) => p.id === id);
+                if (!target) return;
+                const updated = { ...target, ...updates };
+                persistOwnerProduct(updated, 'Perubahan produk berhasil disimpan');
               }}
+              onDeleteProduct={persistOwnerProductDelete}
               onBack={() => setOwnerTab('dashboard')}
             />
           )}
           {ownerTab === 'orders' && (
             <OwnerOrdersScreen
               orders={orders}
+              focusOrderId={focusOwnerOrderId}
               onUpdateOrder={handleOwnerUpdateOrder}
+              onSetOrderHidden={handleOwnerSetOrderHidden}
+              onApproveReturn={handleOwnerApproveReturn}
+              onRejectReturn={handleOwnerRejectReturn}
+              onBack={() => setOwnerTab('dashboard')}
+            />
+          )}
+          {ownerTab === 'returns' && (
+            <OwnerOrdersScreen
+              mode="returns"
+              orders={orders}
+              focusOrderId={focusOwnerOrderId}
+              onUpdateOrder={handleOwnerUpdateOrder}
+              onSetOrderHidden={handleOwnerSetOrderHidden}
               onApproveReturn={handleOwnerApproveReturn}
               onRejectReturn={handleOwnerRejectReturn}
               onBack={() => setOwnerTab('dashboard')}
@@ -791,6 +1651,7 @@ export default function App() {
               onDownload={(fileName) =>
                 showToast(`File ${fileName} berhasil diunduh`)
               }
+              onError={showToast}
               onBack={() => setOwnerTab('dashboard')}
             />
           )}
@@ -803,6 +1664,14 @@ export default function App() {
         notifications={roleNotifications}
         onClose={() => setNotifOpen(false)}
         onMarkAllRead={markAllNotifsRead}
+        onSelect={(notification) =>
+          navigateToNotification({
+            orderId: notification.orderId,
+            target: notification.target,
+            title: notification.title,
+            notificationId: notification.id,
+          })
+        }
       />
     </MobileShell>
   );

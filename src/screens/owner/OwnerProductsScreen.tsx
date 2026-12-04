@@ -4,14 +4,15 @@ import {
   Camera,
   Check,
   Edit3,
-  PackagePlus,
   Plus,
   Search,
+  Trash2,
   X,
   ArrowLeft,
 } from 'lucide-react';
 import { Category, Product } from '../../types';
 import { formatRupiah } from '../../utils/format';
+import { compressImageFile } from '../../utils/image';
 
 interface OwnerProductsScreenProps {
   products: Product[];
@@ -20,11 +21,69 @@ interface OwnerProductsScreenProps {
   onToggleActive: (productId: string) => void;
   onAddProduct: (product: Product) => void;
   onUpdateProduct: (productId: string, updates: Partial<Product>) => void;
+  onDeleteProduct: (productId: string) => void;
   onBack: () => void;
 }
 
 type ProductSection = 'list' | 'calculator';
-const categories: Category[] = ['Semua', 'Tangguk', 'Tangguk Aquarium', 'Keranjang Ikan', 'Kerontong', 'Jaring'];
+type ProductCategory = Exclude<Category, 'Semua'>;
+type SizePriceKey =
+  | 'priceM'
+  | 'priceL'
+  | 'priceXL'
+  | 'priceK2'
+  | 'priceK3'
+  | 'priceK4'
+  | 'priceK5';
+type SizePriceField = { key: SizePriceKey; label: string; variantLabel: string };
+
+const categories: Category[] = ['Semua', 'Tangguk', 'Tangguk Aquarium', 'Keranjang Ikan', 'Kerontong'];
+const sizeFields: Record<ProductCategory, SizePriceField[]> = {
+  Tangguk: [
+    { key: 'priceM', label: 'M', variantLabel: 'M' },
+    { key: 'priceL', label: 'L', variantLabel: 'L' },
+    { key: 'priceXL', label: 'XL', variantLabel: 'XL' },
+  ],
+  'Tangguk Aquarium': [
+    { key: 'priceM', label: 'M', variantLabel: 'M' },
+    { key: 'priceL', label: 'L', variantLabel: 'L' },
+    { key: 'priceXL', label: 'XL', variantLabel: 'XL' },
+  ],
+  'Keranjang Ikan': [
+    { key: 'priceM', label: 'M', variantLabel: 'M' },
+    { key: 'priceL', label: 'L', variantLabel: 'L' },
+    { key: 'priceXL', label: 'XL (Besar)', variantLabel: 'XL (Besar)' },
+  ],
+  Kerontong: [
+    { key: 'priceK2', label: 'K2 (Ukuran M)', variantLabel: 'K2' },
+    { key: 'priceK3', label: 'K3 (Ukuran L)', variantLabel: 'K3' },
+    { key: 'priceK4', label: 'K4 (Ukuran XL)', variantLabel: 'K4' },
+    { key: 'priceK5', label: 'K5 (Ukuran Jumbo)', variantLabel: 'K5' },
+  ],
+};
+
+const shapesForCategory = (category: ProductCategory) =>
+  category === 'Tangguk' || category === 'Tangguk Aquarium' ? ['Bulat', 'Petak'] : [];
+const colorsForCategory = (category: ProductCategory) =>
+  category === 'Tangguk Aquarium'
+    ? ['Hitam', 'Biru', 'Kuning', 'Merah', 'Putih']
+    : category === 'Tangguk' || category === 'Keranjang Ikan'
+      ? ['Hitam', 'Biru']
+      : [];
+const meshOptionsForCategory = (category: ProductCategory) =>
+  category === 'Tangguk Aquarium'
+    ? ['Organdi']
+    : category === 'Tangguk' || category === 'Keranjang Ikan'
+      ? ['1 inci', '1/4 inci']
+      : [];
+const defaultMaterialForCategory = (category: ProductCategory) =>
+  category === 'Tangguk'
+    ? 'Jaring, batang besi, kawat, dan tali'
+    : category === 'Tangguk Aquarium'
+      ? 'Jaring organdi yang lebih rapat dan kecil'
+      : category === 'Keranjang Ikan'
+        ? 'Jaring dan tali'
+        : 'Bahan pilihan Pak Ujang';
 
 export const OwnerProductsScreen: React.FC<OwnerProductsScreenProps> = ({
   products,
@@ -33,6 +92,7 @@ export const OwnerProductsScreen: React.FC<OwnerProductsScreenProps> = ({
   onToggleActive,
   onAddProduct,
   onUpdateProduct,
+  onDeleteProduct,
   onBack,
 }) => {
   const [section, setSection] = useState<ProductSection>(showCalculatorInitial ? 'calculator' : 'list');
@@ -40,15 +100,33 @@ export const OwnerProductsScreen: React.FC<OwnerProductsScreenProps> = ({
   const [category, setCategory] = useState<Category>('Semua');
   const [showForm, setShowForm] = useState(openAddInitial);
   const [editing, setEditing] = useState<Product | null>(null);
+  const [deletingProduct, setDeletingProduct] = useState<Product | null>(null);
   const [photo, setPhoto] = useState('');
   const [name, setName] = useState('');
-  const [formCategory, setFormCategory] = useState<Exclude<Category, 'Semua'>>('Tangguk');
-  const [mesh, setMesh] = useState('Mata Jaring 1 Inci');
-  const [size, setSize] = useState('Diameter 45 cm');
-  const [unit, setUnit] = useState<Product['unit']>('Unit');
-  const [agentPrice, setAgentPrice] = useState('38000');
-  const [storePrice, setStorePrice] = useState('42000');
-  const [retailPrice, setRetailPrice] = useState('45000');
+  const [formCategory, setFormCategory] = useState<ProductCategory>('Tangguk');
+  const [shapes, setShapes] = useState<string[]>(shapesForCategory('Tangguk'));
+  const [colors, setColors] = useState<string[]>(colorsForCategory('Tangguk'));
+  const [meshOptions, setMeshOptions] = useState<string[]>(meshOptionsForCategory('Tangguk'));
+  const [material, setMaterial] = useState(defaultMaterialForCategory('Tangguk'));
+  const [sizeSpecs, setSizeSpecs] = useState<Record<SizePriceKey, string>>({
+    priceM: '',
+    priceL: '',
+    priceXL: '',
+    priceK2: '',
+    priceK3: '',
+    priceK4: '',
+    priceK5: '',
+  });
+  const [sizePrices, setSizePrices] = useState<Record<SizePriceKey, string>>({
+    priceM: '',
+    priceL: '',
+    priceXL: '',
+    priceK2: '',
+    priceK3: '',
+    priceK4: '',
+    priceK5: '',
+  });
+  const [saleUnit, setSaleUnit] = useState<'Per gulung' | 'Satuan'>('Per gulung');
   const [stock, setStock] = useState('20');
 
   const [calcProductId, setCalcProductId] = useState(products[0]?.id || '');
@@ -79,7 +157,6 @@ export const OwnerProductsScreen: React.FC<OwnerProductsScreenProps> = ({
     'Tangguk Aquarium': '/images/tangguk-aquarium.jpg',
     'Keranjang Ikan': '/images/keranjang-ikan.jpg',
     Kerontong: '/images/kerontong.jpg',
-    Jaring: '/images/jaring.jpg',
   };
 
   const resetForm = () => {
@@ -87,12 +164,13 @@ export const OwnerProductsScreen: React.FC<OwnerProductsScreenProps> = ({
     setPhoto('');
     setName('');
     setFormCategory('Tangguk');
-    setMesh('Mata Jaring 1 Inci');
-    setSize('Diameter 45 cm');
-    setUnit('Unit');
-    setAgentPrice('38000');
-    setStorePrice('42000');
-    setRetailPrice('45000');
+    setShapes(shapesForCategory('Tangguk'));
+    setColors(colorsForCategory('Tangguk'));
+    setMeshOptions(meshOptionsForCategory('Tangguk'));
+    setMaterial(defaultMaterialForCategory('Tangguk'));
+    setSizeSpecs({ priceM: '', priceL: '', priceXL: '', priceK2: '', priceK3: '', priceK4: '', priceK5: '' });
+    setSizePrices({ priceM: '', priceL: '', priceXL: '', priceK2: '', priceK3: '', priceK4: '', priceK5: '' });
+    setSaleUnit('Per gulung');
     setStock('20');
   };
 
@@ -101,38 +179,75 @@ export const OwnerProductsScreen: React.FC<OwnerProductsScreenProps> = ({
     setPhoto(product.image);
     setName(product.name);
     setFormCategory(product.category);
-    setMesh(product.meshSpec);
-    setSize(product.sizeSpec);
-    setUnit(product.unit || 'Unit');
-    setAgentPrice(String(product.agentPrice || Math.round(product.price * 0.84)));
-    setStorePrice(String(product.storePrice || Math.round(product.price * 0.92)));
-    setRetailPrice(String(product.retailPrice || product.price));
+    setShapes(product.shapes ?? shapesForCategory(product.category));
+    setColors(product.colors ?? colorsForCategory(product.category));
+    setMeshOptions(product.meshOptions ?? meshOptionsForCategory(product.category));
+    setMaterial(product.material);
+    const savedSpecs = { priceM: '', priceL: '', priceXL: '', priceK2: '', priceK3: '', priceK4: '', priceK5: '' };
+    const savedPrices = { ...savedSpecs };
+    for (const [index, field] of sizeFields[product.category].entries()) {
+      const variant = product.variants.find((item) => item.label.toUpperCase().startsWith(field.variantLabel.toUpperCase()));
+      savedSpecs[field.key] = variant?.sizeSpec ?? (index === 0 ? product.sizeSpec : '');
+      const price = product[field.key];
+      savedPrices[field.key] = String(price ?? (index === 0 ? product.price : ''));
+    }
+    setSizeSpecs(savedSpecs);
+    setSizePrices(savedPrices);
+    setSaleUnit(
+      product.saleUnit === 'Per gulung' || product.unit === 'Gulung'
+        ? 'Per gulung'
+        : 'Satuan'
+    );
     setStock(String(product.stock));
     setShowForm(true);
   };
 
-  const handlePhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => typeof reader.result === 'string' && setPhoto(reader.result);
-    reader.readAsDataURL(file);
+    try {
+      const compressed = await compressImageFile(file);
+      setPhoto(compressed);
+    } catch {
+      // ignore invalid image file
+    }
   };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    const retail = Number(retailPrice) || 45000;
+    const fields = sizeFields[formCategory];
+    const prices = Object.fromEntries(
+      fields.map(({ key }) => [key, Number(sizePrices[key])])
+    ) as Partial<Record<SizePriceKey, number>>;
+    const firstPrice = prices[fields[0].key] ?? 0;
+    const firstSpec = sizeSpecs[fields[0].key].trim();
+    const productUnit: Product['unit'] = saleUnit === 'Per gulung' ? 'Gulung' : 'Unit';
+    const variants = fields.map(({ key, variantLabel }) => ({
+      label: variantLabel,
+      sizeSpec: sizeSpecs[key].trim() || variantLabel,
+      priceDelta: 0,
+    }));
+    const meshSpec = meshOptions.join(' / ');
+    const retail = firstPrice;
     const common = {
       name: name.trim(),
       category: formCategory,
-      sizeSpec: size.trim(),
-      meshSpec: mesh.trim(),
+      sizeSpec: firstSpec || variants[0].sizeSpec,
+      meshSpec,
+      material: material.trim(),
       price: retail,
       stock: Number(stock) || 0,
       image: photo || imageByCategory[formCategory],
-      unit,
-      agentPrice: Number(agentPrice) || retail,
-      storePrice: Number(storePrice) || retail,
+      unit: productUnit,
+      saleUnit,
+      packCount: saleUnit === 'Per gulung' ? 10 : undefined,
+      shapes,
+      colors,
+      meshOptions,
+      variants,
+      ...prices,
+      agentPrice: Math.round(retail * 0.84),
+      storePrice: Math.round(retail * 0.92),
       retailPrice: retail,
     };
     if (editing) {
@@ -141,9 +256,7 @@ export const OwnerProductsScreen: React.FC<OwnerProductsScreenProps> = ({
       onAddProduct({
         id: `prod-${Date.now()}`,
         ...common,
-        material: 'Bahan pilihan Pak Ujang',
         description: `${name.trim()} produksi UMKM Pak Ujang dengan bahan kuat dan rapi.`,
-        variants: [{ label: size.trim(), sizeSpec: size.trim(), priceDelta: 0 }],
         isActive: true,
         rating: 5,
         soldCount: 0,
@@ -201,9 +314,17 @@ export const OwnerProductsScreen: React.FC<OwnerProductsScreenProps> = ({
                 <div className="bg-[#F4F9F4] rounded-xl p-2"><p className="text-[9px] text-slate-500">Toko</p><p className="text-[10px] font-extrabold text-emerald-800">{formatRupiah(product.storePrice || product.price * 0.92)}</p></div>
                 <div className="bg-emerald-100 rounded-xl p-2"><p className="text-[9px] text-emerald-700">Eceran</p><p className="text-[10px] font-extrabold text-emerald-900">{formatRupiah(product.retailPrice || product.price)}</p></div>
               </div>
-              <button onClick={() => openEdit(product)} className="w-full mt-2.5 py-2 rounded-xl border border-emerald-200 text-emerald-700 text-xs font-bold flex items-center justify-center gap-1.5">
-                <Edit3 className="w-3.5 h-3.5" /> Edit Produk
-              </button>
+              <div className="grid grid-cols-2 gap-2 mt-2.5">
+                <button onClick={() => openEdit(product)} className="py-2 rounded-xl border border-emerald-200 text-emerald-700 text-xs font-bold flex items-center justify-center gap-1.5">
+                  <Edit3 className="w-3.5 h-3.5" /> Edit Produk
+                </button>
+                <button
+                  onClick={() => setDeletingProduct(product)}
+                  className="py-2 rounded-xl border border-red-200 text-red-600 text-xs font-bold flex items-center justify-center gap-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Hapus
+                </button>
+              </div>
             </div>
           ))}
         </div>
@@ -274,29 +395,226 @@ export const OwnerProductsScreen: React.FC<OwnerProductsScreenProps> = ({
               <input type="file" accept="image/*" onChange={handlePhoto} className="hidden" />
             </label>
             <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="Nama Produk" className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold" />
-            <select value={formCategory} onChange={(e) => setFormCategory(e.target.value as Exclude<Category, 'Semua'>)} className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold">
+            <select
+              value={formCategory}
+              onChange={(e) => {
+                const nextCategory = e.target.value as ProductCategory;
+                setFormCategory(nextCategory);
+                setShapes(shapesForCategory(nextCategory));
+                setColors(colorsForCategory(nextCategory));
+                setMeshOptions(meshOptionsForCategory(nextCategory));
+                setMaterial(defaultMaterialForCategory(nextCategory));
+                setSizeSpecs({ priceM: '', priceL: '', priceXL: '', priceK2: '', priceK3: '', priceK4: '', priceK5: '' });
+                setSizePrices({ priceM: '', priceL: '', priceXL: '', priceK2: '', priceK3: '', priceK4: '', priceK5: '' });
+                setSaleUnit(
+                  nextCategory === 'Tangguk' || nextCategory === 'Tangguk Aquarium'
+                    ? 'Per gulung'
+                    : 'Satuan'
+                );
+              }}
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold"
+            >
               {categories.slice(1).map((c) => <option key={c}>{c}</option>)}
             </select>
-            <div className="grid grid-cols-2 gap-2">
-              <input value={mesh} onChange={(e) => setMesh(e.target.value)} placeholder="Spesifikasi Mesh" className="px-3 py-2.5 rounded-xl border border-slate-200 text-xs" />
-              <input value={size} onChange={(e) => setSize(e.target.value)} placeholder="Ukuran" className="px-3 py-2.5 rounded-xl border border-slate-200 text-xs" />
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <select value={unit} onChange={(e) => setUnit(e.target.value as Product['unit'])} className="px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold">
-                {['Unit', 'Gulung', 'Meter', 'Kilo', 'Rol'].map((u) => <option key={u}>{u}</option>)}
+            <label className="block">
+              <span className="text-[11px] font-bold text-slate-600 block mb-1">Satuan Jual</span>
+              <select
+                value={saleUnit}
+                onChange={(e) => setSaleUnit(e.target.value as 'Per gulung' | 'Satuan')}
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold"
+              >
+                <option value="Per gulung">Gulung (10 pcs)</option>
+                <option value="Satuan">Satuan (pcs)</option>
               </select>
-              <input type="number" value={stock} onChange={(e) => setStock(e.target.value)} placeholder="Stok" className="px-3 py-2.5 rounded-xl border border-slate-200 text-xs" />
+            </label>
+
+            {shapesForCategory(formCategory).length > 0 && (
+              <div>
+                <p className="text-[11px] font-bold text-slate-600 mb-1.5">Pilihan Bentuk</p>
+                <div className="flex flex-wrap gap-2">
+                  {shapesForCategory(formCategory).map((shape) => (
+                    <button
+                      type="button"
+                      key={shape}
+                      onClick={() =>
+                        setShapes((current) =>
+                          current.includes(shape)
+                            ? current.filter((value) => value !== shape)
+                            : [...current, shape]
+                        )
+                      }
+                      className={`px-3 py-2 rounded-xl border text-xs font-bold ${
+                        shapes.includes(shape)
+                          ? 'bg-emerald-50 border-emerald-600 text-emerald-800'
+                          : 'border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      {shape}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {colorsForCategory(formCategory).length > 0 && (
+              <div>
+                <p className="text-[11px] font-bold text-slate-600 mb-1.5">Pilihan Warna</p>
+                <div className="flex flex-wrap gap-2">
+                  {colorsForCategory(formCategory).map((color) => (
+                    <button
+                      type="button"
+                      key={color}
+                      onClick={() =>
+                        setColors((current) =>
+                          current.includes(color)
+                            ? current.filter((value) => value !== color)
+                            : [...current, color]
+                        )
+                      }
+                      className={`px-3 py-2 rounded-xl border text-xs font-bold ${
+                        colors.includes(color)
+                          ? 'bg-emerald-50 border-emerald-600 text-emerald-800'
+                          : 'border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      {color}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {meshOptionsForCategory(formCategory).length > 0 && (
+              <div>
+                <p className="text-[11px] font-bold text-slate-600 mb-1.5">Lubang Jaring / Bahan</p>
+                <div className="flex flex-wrap gap-2">
+                  {meshOptionsForCategory(formCategory).map((option) => (
+                    <button
+                      type="button"
+                      key={option}
+                      onClick={() =>
+                        setMeshOptions((current) =>
+                          current.includes(option)
+                            ? current.filter((value) => value !== option)
+                            : [...current, option]
+                        )
+                      }
+                      className={`px-3 py-2 rounded-xl border text-xs font-bold ${
+                        meshOptions.includes(option)
+                          ? 'bg-emerald-50 border-emerald-600 text-emerald-800'
+                          : 'border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      {option}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <input
+              required
+              value={material}
+              onChange={(e) => setMaterial(e.target.value)}
+              placeholder="Keterangan bahan baku"
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <label className="text-[11px] font-bold text-slate-600">
+                Stok Produk
+                <input
+                  type="number"
+                  min={0}
+                  required
+                  value={stock}
+                  onChange={(e) => setStock(e.target.value)}
+                  placeholder="Stok"
+                  className="mt-1 w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-normal"
+                />
+              </label>
             </div>
-            <p className="text-[11px] font-bold text-slate-600">Harga Bertingkat</p>
-            <div className="grid grid-cols-3 gap-2">
-              <input type="number" value={agentPrice} onChange={(e) => setAgentPrice(e.target.value)} placeholder="Agen" className="w-full px-2.5 py-2.5 rounded-xl border border-slate-200 text-[11px]" />
-              <input type="number" value={storePrice} onChange={(e) => setStorePrice(e.target.value)} placeholder="Toko" className="w-full px-2.5 py-2.5 rounded-xl border border-slate-200 text-[11px]" />
-              <input type="number" value={retailPrice} onChange={(e) => setRetailPrice(e.target.value)} placeholder="Eceran" className="w-full px-2.5 py-2.5 rounded-xl border border-slate-200 text-[11px]" />
-            </div>
+
+            <p className="text-[11px] font-bold text-slate-600">Harga Tetap per Ukuran</p>
+            {sizeFields[formCategory].map(({ key, label }) => (
+              <div key={key} className="grid grid-cols-2 gap-2">
+                <label className="text-[10px] font-bold text-slate-500">
+                  Ukuran {label}
+                  <input
+                    value={sizeSpecs[key]}
+                    onChange={(e) =>
+                      setSizeSpecs((current) => ({ ...current, [key]: e.target.value }))
+                    }
+                    placeholder="Spesifikasi dimensi"
+                    className="mt-1 w-full px-3 py-2.5 rounded-xl border border-slate-200 text-[11px] font-normal"
+                  />
+                </label>
+                <label className="text-[10px] font-bold text-slate-500">
+                  Harga ukuran {label}
+                  <input
+                    type="number"
+                    min={0}
+                    required
+                    value={sizePrices[key]}
+                    onChange={(e) =>
+                      setSizePrices((current) => ({ ...current, [key]: e.target.value }))
+                    }
+                    placeholder="Harga (Rp)"
+                    className="mt-1 w-full px-3 py-2.5 rounded-xl border border-slate-200 text-[11px] font-normal"
+                  />
+                </label>
+              </div>
+            ))}
             <button type="submit" className="w-full py-3.5 rounded-2xl bg-pakujang-btn text-white text-sm font-bold flex items-center justify-center gap-2">
               <Check className="w-4 h-4" /> Simpan Produk
             </button>
           </form>
+        </div>
+      )}
+
+      {deletingProduct && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/50 backdrop-blur-xs flex items-center justify-center p-5"
+          onClick={() => setDeletingProduct(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-product-title"
+            className="w-full max-w-[360px] bg-white rounded-[24px] p-5 shadow-2xl space-y-3"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="w-11 h-11 rounded-2xl bg-red-50 text-red-600 flex items-center justify-center">
+              <Trash2 className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 id="delete-product-title" className="text-sm font-extrabold">Hapus produk?</h3>
+              <p className="text-xs text-slate-600 mt-1">
+                Produk “{deletingProduct.name}” akan dihapus dari katalog. Riwayat pesanan tetap tersimpan.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setDeletingProduct(null)}
+                className="py-2.5 rounded-xl border border-slate-200 text-slate-600 text-xs font-bold"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteProduct(deletingProduct.id);
+                  if (calcProductId === deletingProduct.id) {
+                    setCalcProductId(products.find((product) => product.id !== deletingProduct.id)?.id || '');
+                  }
+                  setDeletingProduct(null);
+                }}
+                className="py-2.5 rounded-xl bg-red-600 text-white text-xs font-bold"
+              >
+                Ya, Hapus
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

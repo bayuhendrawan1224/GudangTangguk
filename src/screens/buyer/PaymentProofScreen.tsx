@@ -2,6 +2,7 @@ import React from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
+  Clock3,
   CreditCard,
   Home,
   PackageCheck,
@@ -31,17 +32,11 @@ export const PaymentProofScreen: React.FC<PaymentProofScreenProps> = ({
   backButtonLabel,
 }) => {
   const isCod = order.paymentMethod === 'COD';
+  const isAwaitingApproval = order.paymentStatus === 'Menunggu Verifikasi';
   const isPaid = order.paymentStatus === 'Sudah Bayar';
-  const txRef = order.transactionRef || `TRX-${order.id.replace('PU-', '')}89`;
-  const verifiedAt =
-    order.paymentVerifiedAt ||
-    new Date().toLocaleString('id-ID', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    }) + ' WIB';
+  const txRef =
+    order.transactionRef ||
+    (isAwaitingApproval ? 'Menunggu ACC Pemilik' : `TRX-${order.id.replace('PU-', '')}89`);
 
   const copyText = async (value: string) => {
     try {
@@ -77,17 +72,31 @@ export const PaymentProofScreen: React.FC<PaymentProofScreenProps> = ({
 
       <div className="px-5 mt-4 space-y-3.5">
         {/* Verification Status Banner */}
-        <div className="bg-white rounded-[22px] p-4 card-shadow border border-emerald-200 text-center space-y-2.5">
-          <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
-            <CheckCircle2 className="w-8 h-8" />
+        <div className={`bg-white rounded-[22px] p-4 card-shadow text-center space-y-2.5 ${
+          isAwaitingApproval ? 'border border-amber-200' : 'border border-emerald-200'
+        }`}>
+          <div className={`w-14 h-14 rounded-full flex items-center justify-center mx-auto ${
+            isAwaitingApproval ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'
+          }`}>
+            {isAwaitingApproval ? <Clock3 className="w-8 h-8" /> : <CheckCircle2 className="w-8 h-8" />}
           </div>
           <div>
-            <span className="inline-flex items-center gap-1 bg-emerald-100 text-emerald-800 text-[10px] font-extrabold px-3 py-1 rounded-full uppercase tracking-wide">
-              <ShieldCheck className="w-3.5 h-3.5" />
+            <span className={`inline-flex items-center gap-1 text-[10px] font-extrabold px-3 py-1 rounded-full uppercase tracking-wide ${
+              isAwaitingApproval
+                ? 'bg-amber-100 text-amber-800'
+                : 'bg-emerald-100 text-emerald-800'
+            }`}>
+              {isAwaitingApproval ? (
+                <Clock3 className="w-3.5 h-3.5" />
+              ) : (
+                <ShieldCheck className="w-3.5 h-3.5" />
+              )}
               {order.cancelled
                 ? 'Pesanan Dibatalkan'
                 : isCod
                 ? 'COD (Bayar Saat Terima)'
+                : isAwaitingApproval
+                ? 'Menunggu ACC Pemilik'
                 : isPaid
                 ? 'Lunas / Terverifikasi'
                 : 'Menunggu Pembayaran'}
@@ -97,12 +106,26 @@ export const PaymentProofScreen: React.FC<PaymentProofScreenProps> = ({
                 ? 'Transaksi Dibatalkan'
                 : isCod
                 ? 'Pesanan COD Berhasil Dicatat'
+                : isAwaitingApproval
+                ? 'Bukti Transfer Terkirim'
                 : isPaid
-                ? 'Bukti Pembayaran Diterima'
+                ? 'Pembayaran Berhasil Dikonfirmasi'
                 : 'Tagihan Belum Dibayar'}
             </h2>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              {verifiedAt}
+              {order.cancelled
+                ? 'Pesanan dibatalkan.'
+                : isCod
+                ? 'Bayar tunai saat mengambil atau menerima pesanan.'
+                : isAwaitingApproval
+                ? `Menunggu pemilik memeriksa bukti transfer. Mohon tunggu ACC pesanan. ${
+                    order.paymentProofSubmittedAt || ''
+                  }`
+                : isPaid
+                ? `Pembayaran dikonfirmasi pemilik. Mohon tunggu pesanan diproses. ${
+                    order.paymentVerifiedAt || ''
+                  }`
+                : 'Pembayaran belum dikirim.'}
             </p>
           </div>
         </div>
@@ -117,7 +140,15 @@ export const PaymentProofScreen: React.FC<PaymentProofScreenProps> = ({
               </span>
             </div>
             <span className="text-[10px] font-extrabold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
-              {order.cancelled ? 'BATAL' : isCod ? 'COD' : isPaid ? 'LUNAS' : 'BELUM BAYAR'}
+              {order.cancelled
+                ? 'BATAL'
+                : isCod
+                ? 'COD'
+                : isAwaitingApproval
+                ? 'MENUNGGU ACC'
+                : isPaid
+                ? 'LUNAS'
+                : 'BELUM BAYAR'}
             </span>
           </div>
 
@@ -155,12 +186,25 @@ export const PaymentProofScreen: React.FC<PaymentProofScreenProps> = ({
                   ? 'Dibatalkan Pembeli'
                   : isCod
                   ? 'COD (Bayar Saat Terima)'
+                  : isAwaitingApproval
+                  ? 'Menunggu ACC Pemilik'
                   : isPaid
                   ? 'Lunas / Terverifikasi'
                   : 'Menunggu Pembayaran'}
               </span>
             </div>
           </div>
+
+          {order.paymentProofImage && (
+            <div className="bg-white rounded-[22px] p-4 card-shadow space-y-2.5">
+              <p className="text-xs font-extrabold">Bukti Transfer BRI</p>
+              <img
+                src={order.paymentProofImage}
+                alt="Bukti transfer BRI yang dikirim"
+                className="w-full max-h-64 rounded-xl object-contain bg-slate-50"
+              />
+            </div>
+          )}
 
           {/* Purchased Items Proof */}
           <div className="bg-[#F4F9F4] rounded-2xl p-3 space-y-2">
