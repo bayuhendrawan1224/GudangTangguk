@@ -44,6 +44,9 @@ function formatSupabaseErrorMessage(rawMessage: string): string {
   if (msg.includes('password should be at least')) {
     return 'Kata sandi minimal 6 karakter.';
   }
+  if (msg.includes('auth session missing')) {
+    return 'Sesi pemulihan tidak ditemukan atau tautannya sudah kedaluwarsa. Minta tautan pemulihan baru.';
+  }
   if (msg.includes('pembeli tidak diizinkan mengubah detail pesanan ini')) {
     return 'Supabase menganggap akun aktif sebagai pembeli untuk pesanan ini. Pastikan profil akun pemilik memiliki role "owner", lalu keluar dan masuk kembali dengan akun pemilik.';
   }
@@ -150,6 +153,43 @@ export async function signInToSupabase(
     );
   }
   return account;
+}
+
+export async function sendPasswordResetEmail(email: string): Promise<void> {
+  requireSupabaseConfig();
+  const redirectUrlValue =
+    import.meta.env.VITE_PASSWORD_RESET_REDIRECT_URL?.trim() || window.location.origin;
+  let redirectUrl: URL;
+  try {
+    redirectUrl = new URL(redirectUrlValue);
+  } catch {
+    throw new Error('URL pemulihan kata sandi tidak valid. Periksa VITE_PASSWORD_RESET_REDIRECT_URL.');
+  }
+  if (redirectUrl.protocol !== 'https:' && redirectUrl.protocol !== 'http:') {
+    throw new Error('URL pemulihan kata sandi harus menggunakan HTTP atau HTTPS.');
+  }
+  if (
+    redirectUrl.hostname === 'localhost' ||
+    redirectUrl.hostname.endsWith('.localhost') ||
+    redirectUrl.hostname.startsWith('127.') ||
+    redirectUrl.hostname === '0.0.0.0' ||
+    redirectUrl.hostname === '[::1]'
+  ) {
+    throw new Error(
+      'Tautan pemulihan tidak dapat memakai localhost. Isi VITE_PASSWORD_RESET_REDIRECT_URL dengan URL web publik aplikasi, lalu build ulang.'
+    );
+  }
+  redirectUrl.searchParams.set('password-reset', 'true');
+  const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
+    redirectTo: redirectUrl.toString(),
+  });
+  throwIfError(error);
+}
+
+export async function updatePasswordFromRecovery(newPassword: string): Promise<void> {
+  requireSupabaseConfig();
+  const { error } = await supabase.auth.updateUser({ password: newPassword });
+  throwIfError(error);
 }
 
 export interface BuyerRegistration {

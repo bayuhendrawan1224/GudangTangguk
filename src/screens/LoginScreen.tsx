@@ -16,19 +16,36 @@ import {
 import { BrandLogo } from '../components/BrandLogo';
 import { DESTINATION_CITIES } from '../data/initialData';
 import { DestinationCity, UserAccount, UserRole } from '../types';
-import { registerBuyerWithSupabase, signInToSupabase } from '../utils/supabase';
+import {
+  requestBrowserNotificationPermission,
+  showBrowserNotification,
+} from '../utils/browserNotifications';
+import {
+  registerBuyerWithSupabase,
+  sendPasswordResetEmail,
+  signInToSupabase,
+  updatePasswordFromRecovery,
+} from '../utils/supabase';
 
 interface LoginScreenProps {
   onLogin: (account: UserAccount) => void | Promise<void>;
+  isPasswordRecovery?: boolean;
+  passwordRecoveryError?: string | null;
+  onDismissPasswordRecoveryError: () => void;
+  onPasswordResetComplete: () => void | Promise<void>;
   backendMessage?: string;
   isBackendOffline?: boolean;
   onRetryBackend?: () => void | Promise<void>;
 }
 
-type AuthView = 'login' | 'register' | 'success';
+type AuthView = 'login' | 'register' | 'success' | 'forgot' | 'recovery';
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({
   onLogin,
+  isPasswordRecovery = false,
+  passwordRecoveryError,
+  onDismissPasswordRecoveryError,
+  onPasswordResetComplete,
   backendMessage,
   isBackendOffline = false,
   onRetryBackend,
@@ -41,6 +58,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [requiresConfirmation, setRequiresConfirmation] = useState(false);
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetEmailSent, setResetEmailSent] = useState(false);
+  const [resetNotificationNotice, setResetNotificationNotice] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [passwordConfirmation, setPasswordConfirmation] = useState('');
+  const [passwordResetSuccess, setPasswordResetSuccess] = useState(false);
 
   // Registration fields
   const [regName, setRegName] = useState('');
@@ -58,8 +81,17 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     setPassword('');
   };
 
+  const openPasswordReset = () => {
+    setResetEmail(contact.includes('@') ? contact : '');
+    setResetEmailSent(false);
+    setError('');
+    onDismissPasswordRecoveryError();
+    setView('forgot');
+  };
+
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setPasswordResetSuccess(false);
     if (!contact.trim() || !password.trim()) {
       setError('Mohon isi Email/No. HP dan Kata Sandi.');
       return;
@@ -71,6 +103,83 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       await onLogin(account);
     } catch (loginError) {
       setError(loginError instanceof Error ? loginError.message : 'Gagal masuk.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handlePasswordResetRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetEmail.trim()) {
+      setError('Masukkan email yang terdaftar pada akun Anda.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    setError('');
+    setResetEmailSent(false);
+    setResetNotificationNotice('');
+    const notificationPermission = requestBrowserNotificationPermission();
+    try {
+      await sendPasswordResetEmail(resetEmail);
+      setResetEmailSent(true);
+      try {
+        if (await notificationPermission) {
+          await showBrowserNotification(
+            'Tautan pemulihan dikirim',
+            'Periksa kotak masuk dan folder spam email Anda.'
+          );
+        } else {
+          setResetNotificationNotice(
+            'Email tetap dikirim. Notifikasi Chrome tidak tersedia atau izin situs belum diaktifkan.'
+          );
+        }
+      } catch (notificationError) {
+        setResetNotificationNotice(
+          `Email tetap dikirim, tetapi notifikasi Chrome gagal ditampilkan: ${
+            notificationError instanceof Error
+              ? notificationError.message
+              : 'kesalahan tidak diketahui.'
+          }`
+        );
+      }
+    } catch (resetError) {
+      setError(
+        resetError instanceof Error
+          ? resetError.message
+          : 'Gagal mengirim email pemulihan kata sandi.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handlePasswordRecoverySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPassword.length < 6) {
+      setError('Kata sandi harus terdiri dari minimal 6 karakter.');
+      return;
+    }
+    if (newPassword !== passwordConfirmation) {
+      setError('Kata sandi dan konfirmasi kata sandi tidak sama.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    setError('');
+    try {
+      await updatePasswordFromRecovery(newPassword);
+      await onPasswordResetComplete();
+      setNewPassword('');
+      setPasswordConfirmation('');
+      setPasswordResetSuccess(true);
+      setView('login');
+    } catch (resetError) {
+      setError(
+        resetError instanceof Error
+          ? resetError.message
+          : 'Gagal mengubah kata sandi.'
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -125,6 +234,150 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     setError('');
     setView('login');
   };
+
+  if (isPasswordRecovery || view === 'recovery') {
+    return (
+      <div className="flex-1 flex flex-col bg-[#F4F9F4]">
+        <div className="bg-pakujang-header pt-6 pb-6 px-5 rounded-b-[28px] text-white">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-full bg-white/15 flex items-center justify-center">
+              <Lock className="w-4 h-4" />
+            </div>
+            <div>
+              <h1 className="text-lg font-extrabold leading-tight">Buat Kata Sandi Baru</h1>
+              <p className="text-[11px] text-lime-100 mt-0.5">
+                Gunakan kata sandi baru untuk akun Anda
+              </p>
+            </div>
+          </div>
+        </div>
+        <div className="px-5 py-6 flex-1">
+          <form
+            onSubmit={handlePasswordRecoverySubmit}
+            className="bg-white rounded-[24px] p-5 card-shadow space-y-4"
+          >
+            {error && (
+              <div className="bg-red-50 border border-red-200 text-red-700 text-xs font-semibold px-3.5 py-2.5 rounded-xl">
+                {error}
+              </div>
+            )}
+            <div>
+              <label className="text-xs font-bold text-slate-700 mb-1.5 block">
+                Kata Sandi Baru
+              </label>
+              <input
+                type="password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                autoComplete="new-password"
+                minLength={6}
+                required
+                placeholder="Minimal 6 karakter"
+                className="w-full px-4 py-3 rounded-2xl border border-slate-200 bg-[#F9FCF9] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-700 mb-1.5 block">
+                Ulangi Kata Sandi Baru
+              </label>
+              <input
+                type="password"
+                value={passwordConfirmation}
+                onChange={(e) => setPasswordConfirmation(e.target.value)}
+                autoComplete="new-password"
+                minLength={6}
+                required
+                placeholder="Masukkan ulang kata sandi"
+                className="w-full px-4 py-3 rounded-2xl border border-slate-200 bg-[#F9FCF9] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="w-full py-3.5 rounded-2xl bg-pakujang-btn text-white font-bold text-sm shadow-lg disabled:opacity-60"
+            >
+              {isSubmitting ? 'Menyimpan...' : 'Simpan Kata Sandi Baru'}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  if (view === 'forgot') {
+    return (
+      <div className="flex-1 flex flex-col bg-[#F4F9F4]">
+        <div className="bg-pakujang-header pt-6 pb-6 px-5 rounded-b-[28px] text-white">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setError('');
+                setView('login');
+              }}
+              className="w-9 h-9 rounded-full bg-white/15 flex items-center justify-center hover:bg-white/25"
+              aria-label="Kembali ke Login"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+            <div>
+              <h1 className="text-lg font-extrabold leading-tight">Lupa Kata Sandi?</h1>
+              <p className="text-[11px] text-lime-100 mt-0.5">
+                Kami kirim tautan pemulihan ke email Anda
+              </p>
+            </div>
+          </div>
+        </div>
+        <div className="px-5 py-6 flex-1">
+          <form
+            onSubmit={handlePasswordResetRequest}
+            className="bg-white rounded-[24px] p-5 card-shadow space-y-4"
+          >
+            {resetEmailSent && (
+              <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold px-3.5 py-3 rounded-xl">
+                Jika email terdaftar, tautan untuk mengubah kata sandi sudah dikirim. Periksa
+                kotak masuk dan folder spam.
+              </div>
+            )}
+            {resetNotificationNotice && (
+              <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold px-3.5 py-3 rounded-xl">
+                {resetNotificationNotice}
+              </div>
+            )}
+            {error && (
+              <div className="bg-red-50 border border-red-200 text-red-700 text-xs font-semibold px-3.5 py-2.5 rounded-xl">
+                {error}
+              </div>
+            )}
+            <div>
+              <label className="text-xs font-bold text-slate-700 mb-1.5 block">
+                Email Terdaftar
+              </label>
+              <input
+                type="email"
+                value={resetEmail}
+                onChange={(e) => {
+                  setResetEmail(e.target.value);
+                  setResetEmailSent(false);
+                }}
+                autoComplete="email"
+                required
+                placeholder="nama@email.com"
+                className="w-full px-4 py-3 rounded-2xl border border-slate-200 bg-[#F9FCF9] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="w-full py-3.5 rounded-2xl bg-pakujang-btn text-white font-bold text-sm shadow-lg disabled:opacity-60"
+            >
+              {isSubmitting ? 'Mengirim...' : 'Kirim Tautan Pemulihan'}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
 
   if (view === 'success' && createdAccount) {
     return (
@@ -339,9 +592,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   }
 
   return (
-    <div className="flex-1 flex flex-col bg-[#F4F9F4]">
+    <div className="login-screen-enter flex-1 flex flex-col bg-[#F4F9F4]">
       {/* Curved Green Hero */}
-      <div className="bg-pakujang-header pt-8 pb-16 px-6 rounded-b-[42px] text-white relative overflow-hidden">
+      <div className="login-hero-enter bg-pakujang-header pt-8 pb-16 px-6 rounded-b-[42px] text-white relative overflow-hidden">
         <div className="absolute -right-10 -top-10 w-40 h-40 rounded-full bg-lime-400/15 blur-xl" />
         <div className="absolute -left-10 bottom-0 w-32 h-32 rounded-full bg-emerald-950/20 blur-lg" />
 
@@ -361,13 +614,32 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
       {/* White Login Card */}
       <div className="px-5 mt-5 pb-8 flex-1 flex flex-col">
-        <div className="bg-white rounded-[26px] p-5 card-shadow space-y-4">
+        <div className="login-card-enter bg-white rounded-[26px] p-5 card-shadow space-y-4">
           <div>
             <h2 className="text-lg font-extrabold text-[#1E293B]">Selamat datang kembali</h2>
             <p className="text-xs text-slate-500 mt-0.5">
               Pilih peran akses Anda untuk melanjutkan
             </p>
           </div>
+
+          {passwordResetSuccess && (
+            <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold px-3.5 py-2.5 rounded-xl">
+              Kata sandi berhasil diubah. Silakan masuk dengan kata sandi baru.
+            </div>
+          )}
+
+          {passwordRecoveryError && (
+            <div className="bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold px-3.5 py-3 rounded-xl space-y-2">
+              <p>{passwordRecoveryError}</p>
+              <button
+                type="button"
+                onClick={openPasswordReset}
+                className="font-extrabold underline underline-offset-2"
+              >
+                Minta tautan baru
+              </button>
+            </div>
+          )}
 
           {backendMessage && (
             <div className="bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold px-3.5 py-2.5 rounded-xl space-y-2">
@@ -474,6 +746,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               {isSubmitting ? 'Memeriksa akun...' : 'Masuk'}
             </button>
           </form>
+
+          <div className="text-right -mt-2">
+            <button
+              type="button"
+              onClick={openPasswordReset}
+              className="text-xs font-bold text-emerald-700 hover:underline"
+            >
+              Lupa kata sandi?
+            </button>
+          </div>
 
           {role === 'buyer' && (
             <div className="text-center pt-1">

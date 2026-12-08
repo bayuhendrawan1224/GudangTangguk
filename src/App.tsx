@@ -44,6 +44,7 @@ import {
   saveProductToSupabase,
   signOutFromSupabase,
   subscribeToDatabaseChanges,
+  supabase,
   updateBuyerOrderInSupabase,
   updateOwnerOrderInSupabase,
   updateSupabasePassword,
@@ -60,6 +61,7 @@ import {
   ORDER_RETENTION_MS,
 } from './utils/orderRetention';
 import { isBriPaymentApproved } from './utils/orderPayment';
+import { formatRelativeTime } from './utils/format';
 import {
   AppNotification,
   BuyerNotificationPrefs,
@@ -121,6 +123,66 @@ function toOrderNotificationSnapshot(order: Order): OrderNotificationSnapshot {
   };
 }
 
+function getNotificationTimestamp(
+  notification: AppNotification,
+  orders: Order[]
+): number | undefined {
+  if (!notification.orderId) return undefined;
+  const order = orders.find((item) => item.id === notification.orderId);
+  if (!order) return undefined;
+
+  const parseTimestamp = (value?: string) => {
+    if (!value) return undefined;
+    const timestamp = Date.parse(value);
+    return Number.isFinite(timestamp) ? timestamp : undefined;
+  };
+  const title = notification.title.toLowerCase();
+
+  if (title.includes('retur')) {
+    const resolvedAt = parseTimestamp(order.returnRequest?.resolvedAt);
+    if (resolvedAt) return resolvedAt;
+    const requestedAt = parseTimestamp(order.returnRequest?.createdAt);
+    if (requestedAt) return requestedAt;
+  }
+  if (title.includes('bukti transfer')) {
+    const submittedAt = parseTimestamp(order.paymentProofSubmittedAt);
+    if (submittedAt) return submittedAt;
+  }
+  return parseTimestamp(order.createdAtIso);
+}
+
+function getPasswordRecoveryUrlState(): {
+  active: boolean;
+  error: string | null;
+} {
+  if (typeof window === 'undefined') return { active: false, error: null };
+  const searchParams = new URLSearchParams(window.location.search);
+  const hashParams = new URLSearchParams(window.location.hash.slice(1));
+  const errorCode =
+    searchParams.get('error_code') ??
+    hashParams.get('error_code') ??
+    searchParams.get('error') ??
+    hashParams.get('error');
+
+  if (errorCode) {
+    return {
+      active: false,
+      error:
+        errorCode === 'otp_expired'
+          ? 'Tautan pemulihan tidak valid atau sudah kedaluwarsa. Minta tautan baru dan buka email terbaru.'
+          : 'Tautan pemulihan tidak dapat digunakan. Minta tautan baru untuk mengatur ulang kata sandi.',
+    };
+  }
+
+  return {
+    active:
+      searchParams.get('password-reset') === 'true' ||
+      searchParams.get('type') === 'recovery' ||
+      hashParams.get('type') === 'recovery',
+    error: null,
+  };
+}
+
 function defaultAddressesFor(account: UserAccount): SavedAddress[] {
   if (!account.address || !account.city) return [];
   return [
@@ -138,7 +200,12 @@ function defaultAddressesFor(account: UserAccount): SavedAddress[] {
 }
 
 export default function App() {
+  const [recoveryUrlState] = useState(getPasswordRecoveryUrlState);
   const [user, setUser] = useState<UserAccount | null>(null);
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState(recoveryUrlState.active);
+  const [passwordRecoveryError, setPasswordRecoveryError] = useState(
+    recoveryUrlState.error
+  );
   const [products, setProducts] = useState<Product[]>(() =>
     loadFromStorage(STORAGE_KEYS.PRODUCTS, INITIAL_PRODUCTS)
   );
@@ -188,6 +255,15 @@ export default function App() {
   const pendingNativeNotificationsRef = useRef<AppNotification[]>([]);
 
   const showToast = useCallback((msg: string) => setToast(msg), []);
+
+  useEffect(() => {
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') setIsPasswordRecovery(true);
+    });
+    return () => subscription.unsubscribe();
+  }, []);
 
   const navigateToNotification = useCallback(
     (route: NotificationRoute) => {
@@ -375,6 +451,7 @@ export default function App() {
   }, [notifications]);
 
   useEffect(() => {
+    if (backendStatus === 'loading') return;
     if (notifications.every((notification) => typeof notification.createdAt === 'number')) {
       return;
     }
@@ -383,10 +460,13 @@ export default function App() {
       previous.map((notification) =>
         typeof notification.createdAt === 'number'
           ? notification
-          : { ...notification, createdAt: now }
+          : {
+              ...notification,
+              createdAt: getNotificationTimestamp(notification, ordersRef.current) ?? now,
+            }
       )
     );
-  }, [notifications]);
+  }, [backendStatus, notifications]);
 
   useEffect(() => {
     const cleanupExpiredData = () => {
@@ -488,8 +568,11 @@ export default function App() {
                   role: 'owner',
                   title: `Pesanan Baru #${order.id}`,
                   message: `${order.buyerName} memesan ke ${order.city} (${order.shippingMethod}).`,
-                  time: 'Baru saja',
+                  time: formatRelativeTime(
+                    Date.parse(order.createdAtIso ?? '') || Date.now()
+                  ),
                   read: false,
+                  createdAt: Date.parse(order.createdAtIso ?? '') || Date.now(),
                   orderId: order.id,
                   target: 'owner-orders',
                 });
@@ -517,8 +600,16 @@ export default function App() {
                               ? `Kurir ${order.returnRequest!.courierName} siap menjemput barang.`
                               : `Status retur: ${returnStatus}`
                           }`,
-                    time: 'Baru saja',
+                    time: formatRelativeTime(
+                      Date.parse(order.returnRequest!.resolvedAt ?? '') ||
+                        Date.parse(order.returnRequest!.createdAt) ||
+                        Date.now()
+                    ),
                     read: false,
+                    createdAt:
+                      Date.parse(order.returnRequest!.resolvedAt ?? '') ||
+                      Date.parse(order.returnRequest!.createdAt) ||
+                      Date.now(),
                     orderId: order.id,
                     target: 'buyer-orders',
                   });
@@ -809,6 +900,18 @@ export default function App() {
           }`
         );
       });
+  };
+
+  const handlePasswordResetComplete = async () => {
+    await signOutFromSupabase();
+    setUser(null);
+    setIsPasswordRecovery(false);
+    window.history.replaceState({}, document.title, window.location.pathname);
+  };
+
+  const handleDismissPasswordRecoveryError = () => {
+    setPasswordRecoveryError(null);
+    window.history.replaceState({}, document.title, window.location.pathname);
   };
 
   const addToCart = (
@@ -1385,11 +1488,18 @@ export default function App() {
   }
 
   return (
-    <MobileShell toast={toast} bottomNav={activeBottomNav}>
+    <MobileShell
+      toast={isPasswordRecovery ? null : toast}
+      bottomNav={isPasswordRecovery ? undefined : activeBottomNav}
+    >
       {/* 1. LOGIN / REGISTRATION SCREEN */}
-      {!user && (
+      {(!user || isPasswordRecovery) && (
         <LoginScreen
           onLogin={handleLogin}
+          isPasswordRecovery={isPasswordRecovery}
+          passwordRecoveryError={passwordRecoveryError}
+          onDismissPasswordRecoveryError={handleDismissPasswordRecoveryError}
+          onPasswordResetComplete={handlePasswordResetComplete}
           backendMessage={backendMessage ?? undefined}
           isBackendOffline={backendStatus === 'offline'}
           onRetryBackend={initializeBackend}
@@ -1397,7 +1507,7 @@ export default function App() {
       )}
 
       {/* 2. STRICT BUYER FLOW */}
-      {user && user.role === 'buyer' && (
+      {user && !isPasswordRecovery && user.role === 'buyer' && (
         <>
           {returnOrder ? (
             <ReturnRequestScreen
@@ -1568,7 +1678,7 @@ export default function App() {
       )}
 
       {/* 3. STRICT OWNER FLOW */}
-      {user && user.role === 'owner' && (
+      {user && !isPasswordRecovery && user.role === 'owner' && (
         <>
           {ownerTab === 'dashboard' && (
             <OwnerDashboardScreen
@@ -1658,21 +1768,25 @@ export default function App() {
         </>
       )}
 
-      <CallModal target={callTarget} onClose={() => setCallTarget(null)} />
-      <NotificationDrawer
-        open={notifOpen}
-        notifications={roleNotifications}
-        onClose={() => setNotifOpen(false)}
-        onMarkAllRead={markAllNotifsRead}
-        onSelect={(notification) =>
-          navigateToNotification({
-            orderId: notification.orderId,
-            target: notification.target,
-            title: notification.title,
-            notificationId: notification.id,
-          })
-        }
-      />
+      {!isPasswordRecovery && (
+        <>
+          <CallModal target={callTarget} onClose={() => setCallTarget(null)} />
+          <NotificationDrawer
+            open={notifOpen}
+            notifications={roleNotifications}
+            onClose={() => setNotifOpen(false)}
+            onMarkAllRead={markAllNotifsRead}
+            onSelect={(notification) =>
+              navigateToNotification({
+                orderId: notification.orderId,
+                target: notification.target,
+                title: notification.title,
+                notificationId: notification.id,
+              })
+            }
+          />
+        </>
+      )}
     </MobileShell>
   );
 }

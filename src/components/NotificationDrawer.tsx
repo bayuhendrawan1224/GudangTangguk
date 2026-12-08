@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Bell, X, CheckCheck } from 'lucide-react';
 import { AppNotification } from '../types';
+import { formatRelativeTime } from '../utils/format';
 
 interface NotificationDrawerProps {
   open: boolean;
@@ -17,6 +18,15 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
   onMarkAllRead,
   onSelect,
 }) => {
+  const [now, setNow] = useState(Date.now);
+
+  useEffect(() => {
+    if (!open) return;
+    setNow(Date.now());
+    const interval = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(interval);
+  }, [open]);
+
   if (!open) return null;
 
   return (
@@ -64,7 +74,9 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
                 <div className="flex items-start justify-between gap-2">
                   <div className="font-bold text-xs text-[#1E293B]">{n.title}</div>
                   <span className="text-[10px] font-medium text-emerald-700 shrink-0">
-                    {n.time}
+                    {typeof n.createdAt === 'number'
+                      ? formatRelativeTime(n.createdAt, now)
+                      : n.time}
                   </span>
                 </div>
                 <p className="text-xs text-slate-600 mt-1 leading-relaxed">{n.message}</p>
