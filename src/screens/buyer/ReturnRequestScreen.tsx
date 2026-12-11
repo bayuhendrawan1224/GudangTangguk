@@ -211,7 +211,7 @@ export const ReturnRequestScreen: React.FC<ReturnRequestScreenProps> = ({
 
             {existingReturn.status === "Menunggu ACC Pemilik" ? (
               <p className="text-xs text-amber-800 leading-relaxed">
-                Pengajuan retur Anda sedang diperiksa oleh Pak Ujang. Setelah disetujui, informasi
+                Pengajuan retur Anda sedang diperiksa oleh F★TIH TANGGOK. Setelah disetujui, informasi
                 kurir penjemputan akan muncul di sini.
               </p>
             ) : existingReturn.status === "Ditolak Pemilik" ? (
@@ -221,7 +221,7 @@ export const ReturnRequestScreen: React.FC<ReturnRequestScreenProps> = ({
                 </p>
                 <p className="text-[11px] text-red-600 mt-1">
                   {existingReturn.resolutionNote ||
-                    "Silakan hubungi Pak Ujang untuk informasi lebih lanjut."}
+                    "Silakan hubungi F★TIH TANGGOK untuk informasi lebih lanjut."}
                 </p>
               </div>
             ) : (

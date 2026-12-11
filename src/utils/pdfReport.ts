@@ -1,7 +1,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { jsPDF } from 'jspdf';
 import { Order, Product } from '../types';
-import { formatRupiah } from './format';
+import { formatOrderDate, formatRupiah } from './format';
 
 interface ReportPdfInput {
   period: 'Harian' | 'Mingguan' | 'Bulanan';
@@ -54,7 +54,7 @@ function createSalesReportPdf({
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(15);
-  doc.text('UMKM ALAT TANGKAP IKAN PAK UJANG', margin, 14);
+  doc.text('UMKM ALAT TANGKAP IKAN F★TIH TANGGOK', margin, 14);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
@@ -129,15 +129,17 @@ function createSalesReportPdf({
 
   const colX = {
     id: margin + 2,
-    buyer: margin + 22,
-    city: margin + 62,
-    units: margin + 94,
-    pay: margin + 109,
-    status: margin + 132,
+    date: margin + 21,
+    buyer: margin + 39,
+    city: margin + 72,
+    units: margin + 103,
+    pay: margin + 115,
+    status: margin + 139,
     total: pageWidth - margin - 2,
   };
 
   doc.text('No. Order', colX.id, y + 5.3);
+  doc.text('Tanggal', colX.date, y + 5.3);
   doc.text('Pembeli', colX.buyer, y + 5.3);
   doc.text('Kota Tujuan', colX.city, y + 5.3);
   doc.text('Unit', colX.units, y + 5.3);
@@ -174,6 +176,7 @@ function createSalesReportPdf({
 
     doc.setTextColor(30, 41, 59);
     doc.setFont('helvetica', 'normal');
+    doc.text(formatOrderDate(order), colX.date, y + 5.3);
     doc.text(order.buyerName.slice(0, 20), colX.buyer, y + 5.3);
     doc.text(order.city.slice(0, 16), colX.city, y + 5.3);
     doc.text(`${itemUnits}`, colX.units, y + 5.3);
@@ -245,7 +248,7 @@ function createSalesReportPdf({
   doc.setFontSize(8);
   doc.setTextColor(100, 116, 139);
   doc.text(
-    'Dokumen resmi dibuat otomatis oleh aplikasi UMKM Alat Tangkap Ikan Pak Ujang.',
+    'Dokumen resmi dibuat otomatis oleh aplikasi UMKM Alat Tangkap Ikan F★TIH TANGGOK.',
     margin,
     286
   );

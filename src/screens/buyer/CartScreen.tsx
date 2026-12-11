@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Minus, Plus, Trash2, ShoppingBag, ArrowRight, ArrowLeft } from 'lucide-react';
 import { CartItem, Product } from '../../types';
 import { formatRupiah } from '../../utils/format';
@@ -25,6 +25,37 @@ export const CartScreen: React.FC<CartScreenProps> = ({
   const subtotal = cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
   const estimatedShipping = cart.length > 0 ? 15000 : 0;
   const total = subtotal + estimatedShipping;
+  const [qtyInputs, setQtyInputs] = useState<Record<string, string>>({});
+
+  const getQtyInputKey = (productId: string, variantLabel: string) =>
+    `${productId}-${variantLabel}`;
+
+  const handleQtyInputChange = (productId: string, variantLabel: string, e: React.ChangeEvent<HTMLInputElement>) => {
+    setQtyInputs((prev) => ({ ...prev, [getQtyInputKey(productId, variantLabel)]: e.target.value }));
+  };
+
+  const handleQtyInputBlur = (productId: string, variantLabel: string, e: React.FocusEvent<HTMLInputElement>) => {
+    const key = getQtyInputKey(productId, variantLabel);
+    const val = qtyInputs[key];
+    const num = Number(val);
+    const item = cart.find((i) => i.productId === productId && i.variantLabel === variantLabel);
+    const prod = products.find((p) => p.id === productId);
+    const maxStock = prod?.stock ?? 0;
+
+    if (val === '' || !Number.isFinite(num) || num < 1) {
+      setQtyInputs((prev) => ({ ...prev, [key]: String(item?.quantity ?? 1) }));
+      return;
+    }
+    if (num > maxStock) {
+      setQtyInputs((prev) => ({ ...prev, [key]: String(maxStock) }));
+      onUpdateQty(productId, variantLabel, maxStock - (item?.quantity ?? 0));
+      return;
+    }
+    if (num !== (item?.quantity ?? 0)) {
+      onUpdateQty(productId, variantLabel, num - (item?.quantity ?? 0));
+    }
+    setQtyInputs((prev) => ({ ...prev, [key]: String(num) }));
+  };
 
   return (
     <div className="flex-1 flex flex-col pb-6">
@@ -60,7 +91,7 @@ export const CartScreen: React.FC<CartScreenProps> = ({
               onClick={onBrowseProducts}
               className="mt-2 px-6 py-3 rounded-2xl bg-pakujang-btn text-white text-xs font-bold shadow-md"
             >
-              Lihat Produk Pak Ujang
+              Lihat Produk F★TIH TANGGOK
             </button>
           </div>
         ) : (
@@ -104,9 +135,14 @@ export const CartScreen: React.FC<CartScreenProps> = ({
                         >
                           <Minus className="w-3.5 h-3.5" />
                         </button>
-                        <span className="text-xs font-extrabold w-5 text-center">
-                          {item.quantity}
-                        </span>
+                        <input
+              type="number"
+              value={qtyInputs[getQtyInputKey(item.productId, item.variantLabel)] ?? item.quantity}
+              min={1}
+              onChange={(e) => handleQtyInputChange(item.productId, item.variantLabel, e)}
+              onBlur={(e) => handleQtyInputBlur(item.productId, item.variantLabel, e)}
+              className="w-16 px-2 py-1.5 rounded-xl border border-slate-200 text-xs font-extrabold text-center focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
                         <button
                           onClick={() => onUpdateQty(item.productId, item.variantLabel, 1)}
                           className="w-7 h-7 rounded-lg bg-pakujang-btn text-white flex items-center justify-center"

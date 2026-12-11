@@ -68,7 +68,7 @@ export const BuyerHomeScreen: React.FC<BuyerHomeScreenProps> = ({
               Halo, Selamat Datang!
             </h1>
             <p className="text-xs text-lime-100/90 mt-0.5">
-              {user.name} • Alat Tangkap Ikan Pak Ujang
+              {user.name} • Alat Tangkap Ikan F★TIH TANGGOK
             </p>
           </div>
 

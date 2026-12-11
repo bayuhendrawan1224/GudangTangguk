@@ -22,7 +22,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     stock: 28,
     image: '/images/tangguk.jpg',
     description:
-      'Tangguk produksi UMKM Pak Ujang. Dijual per gulung, berisi 10 tangguk. Harga ditentukan oleh ukuran.',
+      'Tangguk produksi UMKM F★TIH TANGGOK. Dijual per gulung, berisi 10 tangguk. Harga ditentukan oleh ukuran.',
     variants: [
       { label: 'M', sizeSpec: 'Panjang keseluruhan 80 cm • Panjang batang 45 cm • Lebar jaring 35 cm • Tinggi jaring 35 cm', priceDelta: 0 },
       { label: 'L', sizeSpec: 'Panjang keseluruhan 90 cm • Panjang batang 50 cm • Lebar jaring 40 cm • Tinggi jaring 40 cm', priceDelta: 0 },
@@ -82,7 +82,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     stock: 22,
     image: '/images/keranjang-ikan.jpg',
     description:
-      'Keranjang ikan atau tas ikan produksi UMKM Pak Ujang. Dijual satuan per pcs. Harga ditentukan oleh ukuran.',
+      'Keranjang ikan atau tas ikan produksi UMKM F★TIH TANGGOK. Dijual satuan per pcs. Harga ditentukan oleh ukuran.',
     variants: [
       { label: 'M', sizeSpec: 'Panjang keseluruhan 12 cm', priceDelta: 0 },
       { label: 'L', sizeSpec: 'Panjang keseluruhan 15 cm', priceDelta: 0 },
@@ -105,7 +105,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     category: 'Kerontong',
     sizeSpec: 'K2 (Ukuran M) • Panjang 40 cm • Diameter atas 13 cm • Diameter tengah 24 cm • Diameter bawah 24 cm',
     meshSpec: '',
-    material: 'Bahan pilihan Pak Ujang',
+    material: 'Bahan pilihan F★TIH TANGGOK',
     price: 12000,
     stock: 16,
     image: '/images/kerontong.jpg',
@@ -258,7 +258,7 @@ export const INITIAL_NOTIFICATIONS: AppNotification[] = [
     id: 'notif-2',
     role: 'buyer',
     title: 'Stok Baru Kerontong K3–K5',
-    message: 'Kerontong anyaman baru Pak Ujang sudah tersedia untuk pengiriman luar kota.',
+    message: 'Kerontong anyaman baru F★TIH TANGGOK sudah tersedia untuk pengiriman luar kota.',
     time: '2 jam lalu',
     read: true,
   },

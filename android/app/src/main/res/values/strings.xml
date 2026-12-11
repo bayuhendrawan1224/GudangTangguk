@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Pak Ujang</string>
-    <string name="title_activity_main">Pak Ujang</string>
+    <string name="app_name">F★TIH TANGGOK</string>
+    <string name="title_activity_main">F★TIH TANGGOK</string>
     <string name="package_name">com.pakujang.fishingsupply</string>
     <string name="custom_url_scheme">com.pakujang.fishingsupply</string>
 </resources>

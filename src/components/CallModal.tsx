@@ -40,7 +40,7 @@ export const CallModal: React.FC<CallModalProps> = ({ target, onClose }) => {
       setWaSent(false);
       setWaMessage(
         target.roleLabel.includes('Pemilik') || target.roleLabel.includes('Tanya')
-          ? 'Halo Pak Ujang, saya ingin bertanya mengenai produk atau pesanan saya.'
+          ? 'Halo F★TIH TANGGOK, saya ingin bertanya mengenai produk atau pesanan saya.'
           : 'Halo Pak, posisi pengantaran sudah sampai mana ya?'
       );
     }

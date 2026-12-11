@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { MobileShell } from './components/MobileShell';
+import { AppSplash } from './components/AppSplash';
 import { CallModal, CallTarget } from './components/CallModal';
 import { NotificationDrawer } from './components/NotificationDrawer';
 import { LoginScreen } from './screens/LoginScreen';
@@ -202,6 +203,7 @@ function defaultAddressesFor(account: UserAccount): SavedAddress[] {
 export default function App() {
   const [recoveryUrlState] = useState(getPasswordRecoveryUrlState);
   const [user, setUser] = useState<UserAccount | null>(null);
+  const [hasFinishedIntro, setHasFinishedIntro] = useState(recoveryUrlState.active);
   const [isPasswordRecovery, setIsPasswordRecovery] = useState(recoveryUrlState.active);
   const [passwordRecoveryError, setPasswordRecoveryError] = useState(
     recoveryUrlState.error
@@ -255,6 +257,12 @@ export default function App() {
   const pendingNativeNotificationsRef = useRef<AppNotification[]>([]);
 
   const showToast = useCallback((msg: string) => setToast(msg), []);
+
+  useEffect(() => {
+    if (recoveryUrlState.active) return;
+    const timer = window.setTimeout(() => setHasFinishedIntro(true), 1800);
+    return () => window.clearTimeout(timer);
+  }, [recoveryUrlState.active]);
 
   useEffect(() => {
     const {
@@ -594,7 +602,7 @@ export default function App() {
                     message:
                       returnStatus === 'Ditolak Pemilik'
                         ? order.returnRequest!.resolutionNote ||
-                          'Silakan hubungi Pak Ujang untuk informasi lebih lanjut.'
+                          'Silakan hubungi F★TIH TANGGOK untuk informasi lebih lanjut.'
                         : `Pengajuan retur disetujui. ${
                             order.returnRequest!.courierName
                               ? `Kurir ${order.returnRequest!.courierName} siap menjemput barang.`
@@ -795,7 +803,7 @@ export default function App() {
         if (!active) return;
         nativeNotificationsReadyRef.current = granted;
         if (!granted) {
-          showToast('Izin notifikasi ditolak. Aktifkan notifikasi Pak Ujang di Pengaturan Android.');
+          showToast('Izin notifikasi ditolak. Aktifkan notifikasi F★TIH TANGGOK di Pengaturan Android.');
         } else if (pendingNativeNotificationsRef.current.length > 0) {
           const pendingNotifications = pendingNativeNotificationsRef.current;
           pendingNativeNotificationsRef.current = [];
@@ -868,7 +876,7 @@ export default function App() {
     showToast(
       account.role === 'buyer'
         ? `Selamat datang, ${account.name}`
-        : 'Masuk ke Dasbor Penjual Pak Ujang'
+        : 'Masuk ke Dasbor Penjual F★TIH TANGGOK'
     );
   };
 
@@ -997,12 +1005,24 @@ export default function App() {
 
   const persistOwnerOrderUpdate = (updatedOrder: Order, successToast: string) => {
     const prevOrders = ordersRef.current;
-    setOrders((prev) => prev.map((o) => (o.id === updatedOrder.id ? updatedOrder : o)));
+    const optimisticOrders = prevOrders.map((order) =>
+      order.id === updatedOrder.id ? updatedOrder : order
+    );
+    ordersRef.current = optimisticOrders;
+    setOrders(optimisticOrders);
     if (backendStatus === 'online') {
       updateOwnerOrderInSupabase(updatedOrder)
         .then(() => showToast(successToast))
         .catch((error: unknown) => {
-          setOrders(prevOrders);
+          const currentOrder = ordersRef.current.find((order) => order.id === updatedOrder.id);
+          const previousOrder = prevOrders.find((order) => order.id === updatedOrder.id);
+          if (currentOrder === updatedOrder && previousOrder) {
+            const rolledBackOrders = ordersRef.current.map((order) =>
+              order.id === updatedOrder.id ? previousOrder : order
+            );
+            ordersRef.current = rolledBackOrders;
+            setOrders(rolledBackOrders);
+          }
           showToast(
             `Gagal memperbarui pesanan ke Supabase: ${
               error instanceof Error ? error.message : 'Kesalahan tidak diketahui.'
@@ -1317,7 +1337,7 @@ export default function App() {
         id: `notif-${Date.now()}`,
         role: 'buyer',
         title: `Retur #${orderId} Belum Disetujui`,
-        message: resolutionNote || 'Silakan hubungi Pak Ujang untuk informasi lebih lanjut.',
+        message: resolutionNote || 'Silakan hubungi F★TIH TANGGOK untuk informasi lebih lanjut.',
         time: 'Baru saja',
         read: false,
         orderId,
@@ -1477,6 +1497,14 @@ export default function App() {
     />
   ) : undefined;
 
+  if (!recoveryUrlState.active && (backendStatus === 'loading' || !hasFinishedIntro)) {
+    return (
+      <MobileShell>
+        <AppSplash />
+      </MobileShell>
+    );
+  }
+
   if (backendStatus === 'loading') {
     return (
       <MobileShell>
@@ -1605,7 +1633,7 @@ export default function App() {
               onBuyNow={handleBuyNow}
               onChatOwner={() =>
                 setCallTarget({
-                  name: 'Pak Ujang',
+                  name: 'F★TIH TANGGOK',
                   phone: '0812-6700-1122',
                   roleLabel: 'Pemilik UMKM',
                   mode: 'whatsapp',
@@ -1653,7 +1681,7 @@ export default function App() {
                   onHideFromTracking={handleHideFromTracking}
                   onChatOwner={(order) =>
                     setCallTarget({
-                      name: 'Pak Ujang',
+                      name: 'F★TIH TANGGOK',
                       phone: '0812-6700-1122',
                       roleLabel: `Tanya Pesanan #${order.id}`,
                       mode: 'whatsapp',

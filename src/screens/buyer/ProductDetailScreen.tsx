@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Heart, Minus, Plus, ShoppingCart, Check, MessageCircle } from 'lucide-react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
+import { ArrowLeft, Heart, Minus, Plus, ShoppingCart, Check, MessageCircle, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Product } from '../../types';
 import { formatRupiah } from '../../utils/format';
 
@@ -35,16 +35,88 @@ export const ProductDetailScreen: React.FC<ProductDetailScreenProps> = ({
 }) => {
   const [selectedVariantIdx, setSelectedVariantIdx] = useState(0);
   const [quantity, setQuantity] = useState(1);
+  const [quantityError, setQuantityError] = useState('');
   const [selectedShape, setSelectedShape] = useState(product.shapes?.[0] ?? '');
   const [selectedColor, setSelectedColor] = useState(product.colors?.[0] ?? '');
   const [selectedMesh, setSelectedMesh] = useState(product.meshOptions?.[0] ?? '');
+  const [photoIndex, setPhotoIndex] = useState(0);
+  const touchStartX = useRef(0);
+  const touchEndX = useRef(0);
+
+  const photoUrls = product.images ? [...product.images] : [product.image];
+  const hasMultiplePhotos = photoUrls.length > 1;
+
+  const handleQuantityChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = e.target.value;
+    if (val === '') {
+      setQuantity(0);
+      setQuantityError('');
+      return;
+    }
+    const num = Number(val);
+    if (!Number.isFinite(num)) {
+      setQuantityError('Masukkan angka yang valid.');
+      return;
+    }
+    if (num < 1) {
+      setQuantityError('Minimal pembelian 1.');
+      return;
+    }
+    if (num > product.stock) {
+      setQuantityError(`Stok hanya tersisa ${product.stock}.`);
+      return;
+    }
+    setQuantityError('');
+    setQuantity(num);
+  };
+
+  const handleQuantityBlur = () => {
+    if (quantity < 1) {
+      setQuantity(1);
+      setQuantityError('Minimal pembelian 1.');
+    } else if (quantity > product.stock) {
+      setQuantity(product.stock);
+      setQuantityError(`Stok hanya tersisa ${product.stock}.`);
+    } else {
+      setQuantityError('');
+    }
+  };
 
   useEffect(() => {
     setSelectedVariantIdx(0);
     setSelectedShape(product.shapes?.[0] ?? '');
     setSelectedColor(product.colors?.[0] ?? '');
     setSelectedMesh(product.meshOptions?.[0] ?? '');
+    setPhotoIndex(0);
   }, [product.id, product.shapes, product.colors, product.meshOptions]);
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    touchStartX.current = e.touches[0].clientX;
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    touchEndX.current = e.changedTouches[0].clientX;
+    handleSwipe();
+  };
+
+  const handleMouseDown = (e: React.MouseEvent) => {
+    touchStartX.current = e.clientX;
+  };
+
+  const handleMouseUp = (e: React.MouseEvent) => {
+    touchEndX.current = e.clientX;
+    handleSwipe();
+  };
+
+  const handleSwipe = useCallback(() => {
+    const diff = touchStartX.current - touchEndX.current;
+    if (Math.abs(diff) < 50) return;
+    if (diff > 0) {
+      setPhotoIndex((prev) => (prev + 1) % photoUrls.length);
+    } else {
+      setPhotoIndex((prev) => (prev - 1 + photoUrls.length) % photoUrls.length);
+    }
+  }, [photoUrls.length]);
 
   const activeVariant = product.variants[selectedVariantIdx] ?? {
     label: product.sizeSpec,
@@ -126,13 +198,51 @@ export const ProductDetailScreen: React.FC<ProductDetailScreenProps> = ({
           </button>
         </div>
 
-        {/* Centered Circular Product Photo */}
-        <div className="absolute left-1/2 -translate-x-1/2 bottom-0 w-44 h-44 rounded-full bg-white p-2 shadow-xl border-4 border-white">
-          <img
-            src={product.image}
-            alt={product.name}
-            className="w-full h-full object-cover rounded-full"
-          />
+        {/* Swipeable Product Photo Gallery */}
+        <div
+          className="relative pb-16"
+          onTouchStart={handleTouchStart}
+          onTouchEnd={handleTouchEnd}
+          onMouseDown={handleMouseDown}
+          onMouseUp={handleMouseUp}
+        >
+          <div className="absolute left-1/2 -translate-x-1/2 bottom-0 w-44 h-44 rounded-full bg-white p-2 shadow-xl border-4 border-white">
+            <img
+              src={photoUrls[photoIndex]}
+              alt={product.name}
+              className="w-full h-full object-cover rounded-full"
+            />
+          </div>
+
+          {hasMultiplePhotos && (
+            <>
+              <button
+                type="button"
+                onClick={() => setPhotoIndex((prev) => (prev - 1 + photoUrls.length) % photoUrls.length)}
+                className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/90 text-emerald-900 flex items-center justify-center shadow-md hover:bg-emerald-50 transition"
+                aria-label="Foto sebelumnya"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setPhotoIndex((prev) => (prev + 1) % photoUrls.length)}
+                className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/90 text-emerald-900 flex items-center justify-center shadow-md hover:bg-emerald-50 transition"
+                aria-label="Foto berikutnya"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+              <div className="absolute bottom-14 left-1/2 -translate-x-1/2 flex gap-1.5">
+                {photoUrls.map((_, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setPhotoIndex(idx)}
+                    className={`w-2 h-2 rounded-full transition ${photoIndex === idx ? 'bg-emerald-700' : 'bg-emerald-200'}`} aria-label={`Foto ${idx + 1}`} />
+                ))}
+              </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -160,29 +270,39 @@ export const ProductDetailScreen: React.FC<ProductDetailScreenProps> = ({
           </div>
         </div>
 
-        {/* Quantity Stepper */}
-        <div className="bg-white rounded-2xl p-3.5 card-shadow flex items-center justify-between">
+        {/* Quantity Input */}
+        <div className="bg-white rounded-2xl p-3.5 card-shadow flex items-center justify-between gap-3">
           <span className="text-xs font-bold text-slate-700">Jumlah Pembelian</span>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
             <button
               onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-              className="w-8 h-8 rounded-xl bg-[#F4F9F4] border border-emerald-200 text-emerald-800 flex items-center justify-center font-bold hover:bg-emerald-100"
+              disabled={quantity <= 1 || product.stock <= 0}
+              className="w-8 h-8 rounded-xl bg-[#F4F9F4] border border-emerald-200 text-emerald-800 flex items-center justify-center font-bold hover:bg-emerald-100 disabled:opacity-50"
             >
               <Minus className="w-4 h-4" />
             </button>
-            <span className="text-sm font-extrabold text-[#1E293B] w-6 text-center">
-              {quantity}
-            </span>
+            <input
+              type="number"
+              value={quantity === 0 ? '' : quantity}
+              min={1}
+              max={product.stock}
+              onChange={handleQuantityChange}
+              onBlur={handleQuantityBlur}
+              className="w-16 px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-extrabold text-[#1E293B] text-center focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
             <button
               onClick={() =>
                 setQuantity((q) => Math.min(Math.max(1, product.stock), q + 1))
               }
-              disabled={product.stock <= 0}
+              disabled={quantity >= product.stock || product.stock <= 0}
               className="w-8 h-8 rounded-xl bg-pakujang-btn text-white flex items-center justify-center font-bold shadow-sm disabled:opacity-50"
             >
               <Plus className="w-4 h-4" />
             </button>
           </div>
+          {quantityError && (
+            <span className="text-[10px] font-semibold text-red-600">{quantityError}</span>
+          )}
         </div>
 
         {renderChoices('Pilih Bentuk', product.shapes, selectedShape, setSelectedShape)}

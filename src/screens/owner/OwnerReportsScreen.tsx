@@ -9,13 +9,15 @@ import {
   FileText,
   MapPin,
   PackageCheck,
-  Printer,
+  Eye,
   RotateCcw,
   ShoppingBag,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { Order, Product } from '../../types';
-import { formatRupiah } from '../../utils/format';
-import { downloadSalesReportPdf, printSalesReportPdf } from '../../utils/pdfReport';
+import { formatOrderDate, formatRupiah, getOrderCreatedDate } from '../../utils/format';
+import { downloadSalesReportPdf } from '../../utils/pdfReport';
 
 interface OwnerReportsScreenProps {
   orders: Order[];
@@ -31,18 +33,11 @@ type ReportSubView =
   | { type: 'units' }
   | { type: 'returns' }
   | { type: 'transaction'; order: Order }
-  | { type: 'printPreview' };
+  | { type: 'reportPreview' }
+  | { type: 'reportFull' };
 
 function getOrderDate(order: Order): Date {
-  if (order.createdAtIso) {
-    const parsed = new Date(order.createdAtIso);
-    if (!Number.isNaN(parsed.getTime())) return parsed;
-  }
-  const now = new Date();
-  if (order.createdAt.toLowerCase().includes('kemarin')) {
-    return new Date(now.getTime() - 24 * 60 * 60 * 1000);
-  }
-  return now;
+  return getOrderCreatedDate(order);
 }
 
 export const OwnerReportsScreen: React.FC<OwnerReportsScreenProps> = ({
@@ -54,7 +49,8 @@ export const OwnerReportsScreen: React.FC<OwnerReportsScreenProps> = ({
 }) => {
   const [period, setPeriod] = useState<'Harian' | 'Mingguan' | 'Bulanan'>('Bulanan');
   const [subView, setSubView] = useState<ReportSubView>({ type: 'main' });
-  const [pdfAction, setPdfAction] = useState<'download' | 'print' | null>(null);
+  const [pdfAction, setPdfAction] = useState(false);
+  const [reportZoom, setReportZoom] = useState(0.7);
 
   const now = new Date();
   const activeOrders = orders.filter((o) => !o.cancelled);
@@ -141,25 +137,14 @@ export const OwnerReportsScreen: React.FC<OwnerReportsScreenProps> = ({
   const reportInput = { period, revenue, orders, products };
 
   const handleGenerateRealPdf = async () => {
-    setPdfAction('download');
+    setPdfAction(true);
     try {
       const fileName = await downloadSalesReportPdf(reportInput);
       onDownload(fileName);
     } catch (error) {
       onError(error instanceof Error ? error.message : 'PDF gagal disimpan.');
     } finally {
-      setPdfAction(null);
-    }
-  };
-
-  const handlePrintReport = async () => {
-    setPdfAction('print');
-    try {
-      await printSalesReportPdf(reportInput);
-    } catch (error) {
-      onError(error instanceof Error ? error.message : 'Laporan gagal dicetak.');
-    } finally {
-      setPdfAction(null);
+      setPdfAction(false);
     }
   };
 
@@ -447,8 +432,8 @@ export const OwnerReportsScreen: React.FC<OwnerReportsScreenProps> = ({
     );
   }
 
-  // 4. In-App Report Preview & Print View
-  if (subView.type === 'printPreview') {
+  // 4. In-App Report Preview
+  if (subView.type === 'reportPreview') {
     const printedTimestamp = new Date().toLocaleString('id-ID', {
       day: '2-digit',
       month: 'long',
@@ -466,8 +451,8 @@ export const OwnerReportsScreen: React.FC<OwnerReportsScreenProps> = ({
             <ArrowLeft className="w-5 h-5" />
           </button>
           <div>
-            <h1 className="text-lg font-extrabold">Pratinjau & Cetak Laporan</h1>
-            <p className="text-xs text-lime-100">Periode {period} • Siap unduh atau cetak</p>
+            <h1 className="text-lg font-extrabold">Hasil Laporan</h1>
+            <p className="text-xs text-lime-100">Laporan penjualan periode {period}</p>
           </div>
         </div>
 
@@ -476,14 +461,14 @@ export const OwnerReportsScreen: React.FC<OwnerReportsScreenProps> = ({
             <div className="flex items-start justify-between border-b border-slate-200 pb-3">
               <div>
                 <p className="text-xs font-extrabold text-emerald-800 uppercase">
-                  UMKM ALAT TANGKAP IKAN PAK UJANG
+                  UMKM ALAT TANGKAP IKAN F★TIH TANGGOK
                 </p>
                 <p className="text-sm font-extrabold text-[#1E293B] mt-0.5">
                   Laporan Penjualan ({period})
                 </p>
                 <p className="text-[10px] text-slate-500">Jl. Harapan, Marpoyan Damai, Pekanbaru</p>
                 <p className="text-[10px] text-slate-500 mt-0.5">
-                  Dicetak: {printedTimestamp} WIB
+                  Dibuat: {printedTimestamp} WIB
                 </p>
               </div>
               <FileText className="w-6 h-6 text-emerald-700 print:hidden" />
@@ -533,25 +518,225 @@ export const OwnerReportsScreen: React.FC<OwnerReportsScreenProps> = ({
             </div>
           </div>
 
-          <div className="print:hidden grid grid-cols-2 gap-2.5">
+          <div className="print:hidden">
             <button
               type="button"
-              onClick={handleGenerateRealPdf}
-              disabled={pdfAction !== null}
-              className="py-3.5 rounded-2xl border-2 border-emerald-700 text-emerald-800 text-xs font-bold flex items-center justify-center gap-1.5 bg-white"
+              onClick={() => setSubView({ type: 'reportFull' })}
+              className="w-full py-3.5 rounded-2xl bg-pakujang-btn text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-md"
             >
-              <Download className="w-4 h-4" />
-              {pdfAction === 'download' ? 'Menyimpan...' : 'Unduh PDF'}
+              <Eye className="w-4 h-4" />
+              Lihat Hasil Lengkap
             </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (subView.type === 'reportFull') {
+    const reportTimestamp = new Date().toLocaleString('id-ID', {
+      day: '2-digit',
+      month: 'long',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const reportProductSales = new Map<
+      string,
+      { name: string; quantity: number; subtotal: number }
+    >();
+    orders.forEach((order) => {
+      if (order.cancelled) return;
+      order.items.forEach((item) => {
+        const existing = reportProductSales.get(item.productName);
+        if (existing) {
+          existing.quantity += item.quantity;
+          existing.subtotal += item.unitPrice * item.quantity;
+        } else {
+          reportProductSales.set(item.productName, {
+            name: item.productName,
+            quantity: item.quantity,
+            subtotal: item.unitPrice * item.quantity,
+          });
+        }
+      });
+    });
+
+    return (
+      <div className="flex-1 flex flex-col pb-6">
+        <div className="print:hidden sticky top-0 z-10 bg-pakujang-header px-4 pt-4 pb-4 text-white shadow-md">
+          <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={handlePrintReport}
-              disabled={pdfAction !== null}
-              className="py-3.5 rounded-2xl bg-pakujang-btn text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-md"
+              onClick={() => setSubView({ type: 'reportPreview' })}
+              aria-label="Kembali ke ringkasan laporan"
+              className="w-9 h-9 shrink-0 rounded-full bg-white/15 flex items-center justify-center"
             >
-              <Printer className="w-4 h-4" />
-              {pdfAction === 'print' ? 'Menyiapkan...' : 'Cetak Laporan'}
+              <ArrowLeft className="w-5 h-5" />
             </button>
+            <div className="min-w-0 flex-1">
+              <h1 className="text-base font-extrabold">Laporan Lengkap</h1>
+              <p className="text-[11px] text-lime-100">Geser untuk melihat seluruh kolom</p>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setReportZoom((zoom) => Math.max(0.5, +(zoom - 0.1).toFixed(1)))}
+                disabled={reportZoom <= 0.5}
+                aria-label="Perkecil laporan"
+                className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center disabled:opacity-40"
+              >
+                <ZoomOut className="w-4 h-4" />
+              </button>
+              <span className="w-10 text-center text-[10px] font-bold">
+                {Math.round(reportZoom * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setReportZoom((zoom) => Math.min(1.5, +(zoom + 0.1).toFixed(1)))}
+                disabled={reportZoom >= 1.5}
+                aria-label="Perbesar laporan"
+                className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center disabled:opacity-40"
+              >
+                <ZoomIn className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="px-3 pt-3">
+          <div className="overflow-auto rounded-xl border border-emerald-100 bg-slate-200 shadow-inner">
+            <article
+              style={{ zoom: reportZoom }}
+              className="w-[794px] min-h-[1123px] bg-white px-10 py-9 text-slate-800 shadow-lg"
+            >
+              <header className="border-b-2 border-emerald-700 pb-4">
+                <h2 className="text-[19px] font-extrabold text-emerald-900">
+                  UMKM ALAT TANGKAP IKAN F★TIH TANGGOK
+                </h2>
+                <div className="mt-1 flex items-end justify-between gap-6">
+                  <div>
+                    <p className="text-[11px] text-slate-600">
+                      Jl. Harapan, Marpoyan Damai, Pekanbaru - Riau
+                    </p>
+                    <p className="mt-1 text-[13px] font-bold text-emerald-800">
+                      Ringkasan Laporan Penjualan - Periode {period}
+                    </p>
+                  </div>
+                  <p className="shrink-0 text-right text-[9px] text-slate-500">
+                    Dibuat: {reportTimestamp} WIB
+                  </p>
+                </div>
+              </header>
+
+              <section className="mt-5 grid grid-cols-4 gap-2.5">
+                {[
+                  { label: `Total Pendapatan (${period})`, value: formatRupiah(revenue) },
+                  { label: 'Jumlah Transaksi', value: `${orders.length} transaksi` },
+                  { label: 'Pesanan Selesai', value: `${completedOrders.length} pesanan` },
+                  { label: 'Total Unit Terjual', value: `${totalUnits} unit` },
+                ].map((metric) => (
+                  <div
+                    key={metric.label}
+                    className="rounded-lg border border-emerald-200 bg-[#F4F9F4] px-3 py-2.5"
+                  >
+                    <p className="text-[9px] text-slate-600">{metric.label}</p>
+                    <p className="mt-1 text-[12px] font-extrabold text-emerald-900">
+                      {metric.value}
+                    </p>
+                  </div>
+                ))}
+              </section>
+
+              <p className="mt-3 text-[10px] text-slate-600">
+                Retur Diproses: {returnOrders.length} pengajuan
+                <span className="mx-3 text-slate-300">|</span>
+                Produk Aktif di Katalog: {products.filter((product) => product.isActive).length} produk
+              </p>
+
+              <section className="mt-5">
+                <h3 className="mb-2 text-[13px] font-extrabold text-slate-800">
+                  Rincian Transaksi Penjualan
+                </h3>
+                <table className="w-full table-fixed border-collapse text-[9px]">
+                  <thead>
+                    <tr className="bg-emerald-600 text-left text-white">
+                      <th className="w-[12%] px-2 py-2">No. Order</th>
+                      <th className="w-[12%] px-2 py-2">Tanggal</th>
+                      <th className="w-[14%] px-2 py-2">Pembeli</th>
+                      <th className="w-[14%] px-2 py-2">Kota Tujuan</th>
+                      <th className="w-[6%] px-2 py-2">Unit</th>
+                      <th className="w-[13%] px-2 py-2">Bayar</th>
+                      <th className="w-[13%] px-2 py-2">Status</th>
+                      <th className="w-[16%] px-2 py-2 text-right">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {orders.map((order, index) => (
+                      <tr
+                        key={order.id}
+                        className={index % 2 === 1 ? 'bg-slate-50' : 'bg-white'}
+                      >
+                        <td className="border-b border-slate-200 px-2 py-1.5 font-bold text-emerald-800">
+                          #{order.id}
+                        </td>
+                        <td className="border-b border-slate-200 px-2 py-1.5">
+                          {formatOrderDate(order)}
+                        </td>
+                        <td className="border-b border-slate-200 px-2 py-1.5">
+                          {order.buyerName}
+                        </td>
+                        <td className="border-b border-slate-200 px-2 py-1.5">{order.city}</td>
+                        <td className="border-b border-slate-200 px-2 py-1.5">
+                          {order.items.reduce((sum, item) => sum + item.quantity, 0)}
+                        </td>
+                        <td className="border-b border-slate-200 px-2 py-1.5">
+                          {order.paymentMethod}
+                        </td>
+                        <td className="border-b border-slate-200 px-2 py-1.5">
+                          {order.cancelled ? 'Dibatalkan' : order.status}
+                        </td>
+                        <td className="border-b border-slate-200 px-2 py-1.5 text-right font-bold">
+                          {formatRupiah(order.total)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+
+              <section className="mt-6">
+                <h3 className="mb-2 text-[13px] font-extrabold text-slate-800">
+                  Ringkasan Penjualan per Produk
+                </h3>
+                <table className="w-full border-collapse text-[9px]">
+                  <thead>
+                    <tr className="bg-[#F4F9F4] text-left font-bold text-emerald-900">
+                      <th className="px-2 py-2">Nama Produk</th>
+                      <th className="w-[20%] px-2 py-2">Unit Terjual</th>
+                      <th className="w-[30%] px-2 py-2 text-right">Subtotal Penjualan</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Array.from(reportProductSales.values()).map((product) => (
+                      <tr key={product.name}>
+                        <td className="border-b border-slate-200 px-2 py-1.5">{product.name}</td>
+                        <td className="border-b border-slate-200 px-2 py-1.5">
+                          {product.quantity} unit
+                        </td>
+                        <td className="border-b border-slate-200 px-2 py-1.5 text-right font-bold">
+                          {formatRupiah(product.subtotal)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+
+              <footer className="mt-10 border-t border-slate-200 pt-2 text-[9px] text-slate-500">
+                Dokumen resmi dibuat otomatis oleh aplikasi UMKM Alat Tangkap Ikan F★TIH TANGGOK.
+              </footer>
+            </article>
           </div>
         </div>
       </div>
@@ -568,7 +753,7 @@ export const OwnerReportsScreen: React.FC<OwnerReportsScreenProps> = ({
           </button>
           <div>
             <h1 className="text-xl font-extrabold">Ringkasan Laporan</h1>
-            <p className="text-xs text-lime-100 mt-0.5">Pantau omzet dan aktivitas usaha Pak Ujang</p>
+            <p className="text-xs text-lime-100 mt-0.5">Pantau omzet dan aktivitas usaha F★TIH TANGGOK</p>
           </div>
         </div>
         <div className="flex gap-2 mt-4">
@@ -677,14 +862,23 @@ export const OwnerReportsScreen: React.FC<OwnerReportsScreenProps> = ({
           </div>
         </div>
 
-        <div className="space-y-2">
+        <div className="grid grid-cols-2 gap-2.5">
           <button
             type="button"
-            onClick={() => setSubView({ type: 'printPreview' })}
-            className="w-full py-3.5 rounded-2xl bg-pakujang-btn text-white text-sm font-bold shadow-lg flex items-center justify-center gap-2 hover:bg-emerald-800 active:scale-[0.97] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2"
+            onClick={handleGenerateRealPdf}
+            disabled={pdfAction}
+            className="py-3.5 rounded-2xl border-2 border-emerald-700 bg-white text-emerald-800 text-xs font-bold shadow-sm flex items-center justify-center gap-1.5 disabled:opacity-60"
           >
-            <FileText className="w-4 h-4" />
-            Lihat, Unduh & Cetak Laporan
+            <Download className="w-4 h-4" />
+            {pdfAction ? 'Menyimpan...' : 'Unduh PDF'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubView({ type: 'reportPreview' })}
+            className="py-3.5 rounded-2xl bg-pakujang-btn text-white text-xs font-bold shadow-lg flex items-center justify-center gap-1.5 hover:bg-emerald-800 active:scale-[0.97] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2"
+          >
+            <Eye className="w-4 h-4" />
+            Lihat Hasil Laporan
           </button>
         </div>
       </div>

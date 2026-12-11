@@ -1,4 +1,4 @@
-# Pak Ujang Fishing Supply
+# F★TIH TANGGOK Fishing Supply
 
 ## Frontend dan Supabase
 

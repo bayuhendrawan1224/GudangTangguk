@@ -88,7 +88,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({
     shipping === 'Jemput Sendiri'
       ? [['COD', 'Bayar tunai saat mengambil pesanan']]
       : [
-        ['Bank BRI', 'Transfer ke rekening Pak Ujang'],
+        ['Bank BRI', 'Transfer ke rekening F★TIH TANGGOK'],
           ['COD', 'Bayar tunai saat barang diterima'],
         ];
 
@@ -372,13 +372,13 @@ export const ReceiptCard = ({ order }: { order: Order }) => (
 export const PickupInfo = ({ onCopy }: { onCopy: (text: string) => void }) => {
   return (
     <div className="bg-white rounded-[22px] p-4 card-shadow space-y-3">
-      <div><p className="text-xs font-extrabold">Lokasi Pengambilan Pak Ujang</p><p className="text-[11px] text-slate-600 mt-1">Buka pin lokasi pemilik untuk melihat rute pengambilan.</p></div>
+      <div><p className="text-xs font-extrabold">Lokasi Pengambilan F★TIH TANGGOK</p><p className="text-[11px] text-slate-600 mt-1">Buka pin lokasi pemilik untuk melihat rute pengambilan.</p></div>
       <div className="relative h-24 rounded-2xl bg-emerald-50 overflow-hidden border border-emerald-200">
         <div className="absolute inset-0 opacity-50" style={{ backgroundImage: 'linear-gradient(#86efac 1px, transparent 1px), linear-gradient(90deg, #86efac 1px, transparent 1px)', backgroundSize: '22px 22px' }} />
         <button
           type="button"
           onClick={() => window.open(OWNER_LOCATION_URL, '_blank', 'noopener,noreferrer')}
-          aria-label="Buka lokasi pengambilan Pak Ujang di Google Maps"
+          aria-label="Buka lokasi pengambilan F★TIH TANGGOK di Google Maps"
           className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2"
         >
           <MapPin className="w-8 h-8 text-emerald-700 fill-emerald-600" />

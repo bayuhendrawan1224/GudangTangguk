@@ -64,7 +64,7 @@ export const PaymentProofScreen: React.FC<PaymentProofScreenProps> = ({
               {title}
             </h1>
             <p className="text-xs text-lime-100 mt-0.5">
-              Pesanan #{order.id} • UMKM Pak Ujang
+              Pesanan #{order.id} • UMKM F★TIH TANGGOK
             </p>
           </div>
         </div>

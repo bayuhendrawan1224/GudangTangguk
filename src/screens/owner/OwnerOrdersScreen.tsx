@@ -54,7 +54,7 @@ export const OwnerOrdersScreen: React.FC<OwnerOrdersScreenProps> = ({
   const [proofPhoto, setProofPhoto] = useState<string | null>(null);
   const [deliveryMethod, setDeliveryMethod] = useState('Kurir Lokal');
   const [driverName, setDriverName] = useState('Bang Rizal');
-  const [returnMethod, setReturnMethod] = useState('Kurir Lokal Pak Ujang');
+  const [returnMethod, setReturnMethod] = useState('Kurir Lokal F★TIH TANGGOK');
   const [returnDriver, setReturnDriver] = useState('Bang Rizal');
   const [returnPhone, setReturnPhone] = useState('0813-6542-8890');
   const [resolutionNote, setResolutionNote] = useState('Barang akan dijemput dan ditukar setelah pemeriksaan.');
@@ -323,7 +323,6 @@ export const OwnerOrdersScreen: React.FC<OwnerOrdersScreenProps> = ({
               disabled={paymentPending}
               onClick={() => {
                 onUpdateOrder(selectedOrder.id, {
-                  status: 'Dikirim',
                   shippingMethod: deliveryMethod === 'Kargo Luar Kota' ? 'Kargo Luar Kota' : 'Antar Lokal',
                   driverName: driverName.trim() || 'Bang Rizal',
                   driverVehicle: deliveryMethod,
@@ -335,7 +334,7 @@ export const OwnerOrdersScreen: React.FC<OwnerOrdersScreenProps> = ({
               className="w-full py-3 rounded-2xl bg-pakujang-btn text-white text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Save className="w-4 h-4" />
-              Simpan Pengantar & Update ke Dikirim
+              Simpan Info Pengantar
             </button>
           </div>
         </div>
@@ -601,7 +600,7 @@ export const OwnerOrdersScreen: React.FC<OwnerOrdersScreenProps> = ({
                     <div>
                       <label className="text-[11px] font-bold text-slate-600 block mb-1">Atur Pengembalian Lewat Apa</label>
                       <select value={returnMethod} onChange={(e) => setReturnMethod(e.target.value)} className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold">
-                        <option>Kurir Lokal Pak Ujang</option>
+                        <option>Kurir Lokal F★TIH TANGGOK</option>
                         <option>Kargo Ekspedisi</option>
                         <option>Tukar di Tempat</option>
                       </select>

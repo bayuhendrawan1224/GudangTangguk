@@ -1,7 +1,27 @@
-import { DestinationCity, ShippingMethod } from '../types';
+import { DestinationCity, Order, ShippingMethod } from '../types';
 
 export function formatRupiah(amount: number): string {
   return 'Rp' + Math.round(amount).toLocaleString('id-ID');
+}
+
+export function getOrderCreatedDate(order: Pick<Order, 'createdAt' | 'createdAtIso'>): Date {
+  if (order.createdAtIso) {
+    const parsed = new Date(order.createdAtIso);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
+  }
+  const date = new Date();
+  if (order.createdAt.toLowerCase().includes('kemarin')) {
+    date.setDate(date.getDate() - 1);
+  }
+  return date;
+}
+
+export function formatOrderDate(order: Pick<Order, 'createdAt' | 'createdAtIso'>): string {
+  return getOrderCreatedDate(order).toLocaleDateString('id-ID', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
 }
 
 export function formatRelativeTime(timestamp: number, now = Date.now()): string {

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Calculator,
   Camera,
@@ -10,9 +10,9 @@ import {
   X,
   ArrowLeft,
 } from 'lucide-react';
-import { Category, Product } from '../../types';
-import { formatRupiah } from '../../utils/format';
-import { compressImageFile } from '../../utils/image';
+import { Category, Product, ProductVariant } from '@/types';
+import { formatRupiah } from '@/utils/format';
+import { compressImageFile } from '@/utils/image';
 
 interface OwnerProductsScreenProps {
   products: Product[];
@@ -36,6 +36,53 @@ type SizePriceKey =
   | 'priceK4'
   | 'priceK5';
 type SizePriceField = { key: SizePriceKey; label: string; variantLabel: string };
+
+interface CalculatorSizeOption {
+  label: string;
+  estimatedCapital: number;
+}
+
+interface CalculatorProductPreset {
+  name: string;
+  sizes: CalculatorSizeOption[];
+}
+
+// Data perkiraan modal awal per produk dan ukuran (mudah diperbarui sewaktu-waktu)
+const CALCULATOR_PRODUCTS: CalculatorProductPreset[] = [
+  {
+    name: 'Keranjang Ikan Bambu Rotan',
+    sizes: [
+      { label: 'M', estimatedCapital: 4000 },
+      { label: 'L', estimatedCapital: 6000 },
+      { label: 'XL', estimatedCapital: 11000 },
+    ],
+  },
+  {
+    name: 'Kerontong K3 Super / Jumbo',
+    sizes: [
+      { label: 'K2', estimatedCapital: 12000 },
+      { label: 'K3', estimatedCapital: 15000 },
+      { label: 'K4', estimatedCapital: 19000 },
+      { label: 'K5', estimatedCapital: 26000 },
+    ],
+  },
+  {
+    name: 'Tangguk',
+    sizes: [
+      { label: 'M', estimatedCapital: 12000 },
+      { label: 'L', estimatedCapital: 14000 },
+      { label: 'XL', estimatedCapital: 18000 },
+    ],
+  },
+  {
+    name: 'Tangguk Aquarium Organdi 10 cm',
+    sizes: [
+      { label: 'Kecil', estimatedCapital: 15000 },
+      { label: 'Sedang', estimatedCapital: 20000 },
+      { label: 'Besar', estimatedCapital: 25000 },
+    ],
+  },
+];
 
 const categories: Category[] = ['Semua', 'Tangguk', 'Tangguk Aquarium', 'Keranjang Ikan', 'Kerontong'];
 const sizeFields: Record<ProductCategory, SizePriceField[]> = {
@@ -83,7 +130,7 @@ const defaultMaterialForCategory = (category: ProductCategory) =>
       ? 'Jaring organdi yang lebih rapat dan kecil'
       : category === 'Keranjang Ikan'
         ? 'Jaring dan tali'
-        : 'Bahan pilihan Pak Ujang';
+        : 'Bahan pilihan F★TIH TANGGOK';
 
 export const OwnerProductsScreen: React.FC<OwnerProductsScreenProps> = ({
   products,
@@ -101,7 +148,7 @@ export const OwnerProductsScreen: React.FC<OwnerProductsScreenProps> = ({
   const [showForm, setShowForm] = useState(openAddInitial);
   const [editing, setEditing] = useState<Product | null>(null);
   const [deletingProduct, setDeletingProduct] = useState<Product | null>(null);
-  const [photo, setPhoto] = useState('');
+  const [photos, setPhotos] = useState<string[]>([]);
   const [name, setName] = useState('');
   const [formCategory, setFormCategory] = useState<ProductCategory>('Tangguk');
   const [shapes, setShapes] = useState<string[]>(shapesForCategory('Tangguk'));
@@ -129,10 +176,21 @@ export const OwnerProductsScreen: React.FC<OwnerProductsScreenProps> = ({
   const [saleUnit, setSaleUnit] = useState<'Per gulung' | 'Satuan'>('Per gulung');
   const [stock, setStock] = useState('20');
 
-  const [calcProductId, setCalcProductId] = useState(products[0]?.id || '');
-  const [buyerScheme, setBuyerScheme] = useState('Agen Jemput');
-  const [calcUnit, setCalcUnit] = useState('Unit');
-  const [quantity, setQuantity] = useState(10);
+  const defaultCalcProduct = CALCULATOR_PRODUCTS[0];
+  const defaultCalcSize = defaultCalcProduct.sizes[0];
+  const [calcProductName, setCalcProductName] = useState(defaultCalcProduct.name);
+  const [calcSizeLabel, setCalcSizeLabel] = useState(defaultCalcSize.label);
+  const [hargaProdukInput, setHargaProdukInput] = useState(String(defaultCalcSize.estimatedCapital));
+  const [modalAwalInput, setModalAwalInput] = useState('0');
+  const [jumlahProdukInput, setJumlahProdukInput] = useState('1');
+  const [calcResult, setCalcResult] = useState({
+    productName: defaultCalcProduct.name,
+    sizeLabel: defaultCalcSize.label,
+    hargaProduk: defaultCalcSize.estimatedCapital,
+    modalAwal: 0,
+    jumlah: 1,
+    total: defaultCalcSize.estimatedCapital,
+  });
 
   const filtered = products.filter((p) => {
     const q = search.toLowerCase();
@@ -140,17 +198,41 @@ export const OwnerProductsScreen: React.FC<OwnerProductsScreenProps> = ({
       (p.name.toLowerCase().includes(q) || p.meshSpec.toLowerCase().includes(q));
   });
 
-  const selectedCalcProduct = products.find((p) => p.id === calcProductId) || products[0];
-  const unitPrice = useMemo(() => {
-    if (!selectedCalcProduct) return 0;
-    const retail = selectedCalcProduct.retailPrice || selectedCalcProduct.price;
-    const store = selectedCalcProduct.storePrice || Math.round(retail * 0.92);
-    const agent = selectedCalcProduct.agentPrice || Math.round(retail * 0.84);
-    if (buyerScheme === 'Agen Jemput') return agent;
-    if (buyerScheme === 'Agen Antar') return agent + 3000;
-    if (buyerScheme === 'Toko') return store;
-    return retail;
-  }, [selectedCalcProduct, buyerScheme]);
+  const selectedCalcProduct =
+    CALCULATOR_PRODUCTS.find((p) => p.name === calcProductName) || defaultCalcProduct;
+  const selectedCalcSize =
+    selectedCalcProduct.sizes.find((s) => s.label === calcSizeLabel) ||
+    selectedCalcProduct.sizes[0];
+
+  const handleSelectCalcProduct = (nextProductName: string) => {
+    const nextProduct =
+      CALCULATOR_PRODUCTS.find((p) => p.name === nextProductName) || defaultCalcProduct;
+    const firstSize = nextProduct.sizes[0];
+    setCalcProductName(nextProduct.name);
+    setCalcSizeLabel(firstSize.label);
+    setHargaProdukInput(String(firstSize.estimatedCapital));
+  };
+
+  const handleSelectCalcSize = (size: CalculatorSizeOption) => {
+    setCalcSizeLabel(size.label);
+    setHargaProdukInput(String(size.estimatedCapital));
+  };
+
+  const handleCalculate = (e: React.FormEvent) => {
+    e.preventDefault();
+    const hargaProduk = Math.max(0, Number(hargaProdukInput) || 0);
+    const jumlah = Math.max(0, Math.floor(Number(jumlahProdukInput) || 0));
+    const modalAwal = Math.max(0, Number(modalAwalInput) || 0);
+    const total = Math.max(0, hargaProduk * jumlah - modalAwal);
+    setCalcResult({
+      productName: selectedCalcProduct.name,
+      sizeLabel: selectedCalcSize.label,
+      hargaProduk,
+      modalAwal,
+      jumlah,
+      total,
+    });
+  };
 
   const imageByCategory: Record<Exclude<Category, 'Semua'>, string> = {
     Tangguk: '/images/tangguk.jpg',
@@ -161,7 +243,7 @@ export const OwnerProductsScreen: React.FC<OwnerProductsScreenProps> = ({
 
   const resetForm = () => {
     setEditing(null);
-    setPhoto('');
+    setPhotos([]);
     setName('');
     setFormCategory('Tangguk');
     setShapes(shapesForCategory('Tangguk'));
@@ -176,7 +258,7 @@ export const OwnerProductsScreen: React.FC<OwnerProductsScreenProps> = ({
 
   const openEdit = (product: Product) => {
     setEditing(product);
-    setPhoto(product.image);
+    setPhotos(product.images ? [...product.images] : [product.image]);
     setName(product.name);
     setFormCategory(product.category);
     setShapes(product.shapes ?? shapesForCategory(product.category));
@@ -186,7 +268,7 @@ export const OwnerProductsScreen: React.FC<OwnerProductsScreenProps> = ({
     const savedSpecs = { priceM: '', priceL: '', priceXL: '', priceK2: '', priceK3: '', priceK4: '', priceK5: '' };
     const savedPrices = { ...savedSpecs };
     for (const [index, field] of sizeFields[product.category].entries()) {
-      const variant = product.variants.find((item) => item.label.toUpperCase().startsWith(field.variantLabel.toUpperCase()));
+      const variant = product.variants.find((item: ProductVariant) => item.label.toUpperCase().startsWith(field.variantLabel.toUpperCase()));
       savedSpecs[field.key] = variant?.sizeSpec ?? (index === 0 ? product.sizeSpec : '');
       const price = product[field.key];
       savedPrices[field.key] = String(price ?? (index === 0 ? product.price : ''));
@@ -202,15 +284,36 @@ export const OwnerProductsScreen: React.FC<OwnerProductsScreenProps> = ({
     setShowForm(true);
   };
 
-  const handlePhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoChange = async (slotIndex: number, e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
       const compressed = await compressImageFile(file);
-      setPhoto(compressed);
+      setPhotos((current) => {
+        const next = [...current];
+        next[slotIndex] = compressed;
+        // Pastikan array memiliki setidaknya slotIndex+1 elemen
+        while (next.length <= slotIndex) next.push('');
+        return next;
+      });
     } catch {
       // ignore invalid image file
     }
+  };
+
+  const handleRemovePhoto = (slotIndex: number) => {
+    setPhotos((current) => {
+      const next = [...current];
+      next[slotIndex] = '';
+      return next;
+    });
+  };
+
+  const getPhotoUrl = (slotIndex: number): string => {
+    if (photos[slotIndex]) return photos[slotIndex];
+    // Fallback ke foto asli produk saat diedit (slot 0)
+    if (slotIndex === 0 && editing) return editing.image;
+    return imageByCategory[formCategory];
   };
 
   const handleSave = (e: React.FormEvent) => {
@@ -237,7 +340,8 @@ export const OwnerProductsScreen: React.FC<OwnerProductsScreenProps> = ({
       material: material.trim(),
       price: retail,
       stock: Number(stock) || 0,
-      image: photo || imageByCategory[formCategory],
+      image: photos[0] || imageByCategory[formCategory],
+      images: photos.slice(1).filter(Boolean),
       unit: productUnit,
       saleUnit,
       packCount: saleUnit === 'Per gulung' ? 10 : undefined,
@@ -256,7 +360,7 @@ export const OwnerProductsScreen: React.FC<OwnerProductsScreenProps> = ({
       onAddProduct({
         id: `prod-${Date.now()}`,
         ...common,
-        description: `${name.trim()} produksi UMKM Pak Ujang dengan bahan kuat dan rapi.`,
+        description: `${name.trim()} produksi UMKM F★TIH TANGGOK dengan bahan kuat dan rapi.`,
         isActive: true,
         rating: 5,
         soldCount: 0,
@@ -330,45 +434,139 @@ export const OwnerProductsScreen: React.FC<OwnerProductsScreenProps> = ({
         </div>
       ) : (
         <div className="px-5 mt-4 space-y-4">
-          <div className="bg-white rounded-[22px] p-4 card-shadow space-y-3.5">
+          <form onSubmit={handleCalculate} className="bg-white rounded-[22px] p-4 card-shadow space-y-3.5">
             <div className="flex items-center gap-2 text-emerald-800">
               <Calculator className="w-5 h-5" />
-              <h2 className="text-sm font-extrabold">Kalkulasi Harga Multi-Skema</h2>
+              <h2 className="text-sm font-extrabold">Kalkulasi Modal Produk</h2>
             </div>
+
             <label className="block">
               <span className="text-[11px] font-bold text-slate-600 block mb-1">Pilih Produk</span>
-              <select value={calcProductId} onChange={(e) => setCalcProductId(e.target.value)} className="w-full px-3.5 py-3 rounded-xl border border-slate-200 bg-white text-xs font-bold">
-                {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              <select
+                value={selectedCalcProduct.name}
+                onChange={(e) => handleSelectCalcProduct(e.target.value)}
+                className="w-full px-3.5 py-3 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              >
+                {CALCULATOR_PRODUCTS.map((p) => (
+                  <option key={p.name} value={p.name}>
+                    {p.name}
+                  </option>
+                ))}
               </select>
             </label>
+
             <div>
-              <span className="text-[11px] font-bold text-slate-600 block mb-1.5">Kategori Pembeli</span>
-              <div className="grid grid-cols-2 gap-2">
-                {['Agen Jemput', 'Agen Antar', 'Toko', 'Eceran'].map((scheme) => (
-                  <button key={scheme} onClick={() => setBuyerScheme(scheme)} className={`py-2.5 rounded-xl text-xs font-bold border ${buyerScheme === scheme ? 'bg-emerald-50 border-emerald-600 text-emerald-800' : 'border-slate-200 text-slate-600'}`}>{scheme}</button>
-                ))}
+              <span className="text-[11px] font-bold text-slate-600 block mb-1.5">
+                Pilih Ukuran Produk
+              </span>
+              <div
+                className={`grid gap-2 ${
+                  selectedCalcProduct.sizes.length === 4 ? 'grid-cols-2' : 'grid-cols-3'
+                }`}
+              >
+                {selectedCalcProduct.sizes.map((size) => {
+                  const isSelected = selectedCalcSize.label === size.label;
+                  return (
+                    <button
+                      type="button"
+                      key={size.label}
+                      onClick={() => handleSelectCalcSize(size)}
+                      className={`py-2.5 px-2 rounded-xl border transition text-center ${
+                        isSelected
+                          ? 'bg-emerald-50 border-emerald-600 text-emerald-800 shadow-xs'
+                          : 'border-slate-200 text-slate-600 hover:border-emerald-300'
+                      }`}
+                    >
+                      <span className="block text-xs font-extrabold">{size.label}</span>
+                      <span
+                        className={`block text-[10px] mt-0.5 ${
+                          isSelected ? 'text-emerald-700 font-semibold' : 'text-slate-400'
+                        }`}
+                      >
+                        {formatRupiah(size.estimatedCapital)}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
+
             <div className="grid grid-cols-2 gap-2.5">
-              <label>
-                <span className="text-[11px] font-bold text-slate-600 block mb-1">Satuan</span>
-                <select value={calcUnit} onChange={(e) => setCalcUnit(e.target.value)} className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold">
-                  {['Gulung', 'Meter', 'Kilo', 'Rol', 'Unit'].map((u) => <option key={u}>{u}</option>)}
-                </select>
+              <label className="block">
+                <span className="text-[11px] font-bold text-slate-600 block mb-1">
+                  Harga Produk
+                </span>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
+                    Rp
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    step="1"
+                    value={hargaProdukInput}
+                    onChange={(e) => setHargaProdukInput(e.target.value)}
+                    placeholder="0"
+                    className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
               </label>
-              <label>
-                <span className="text-[11px] font-bold text-slate-600 block mb-1">Jumlah</span>
-                <input type="number" min={1} value={quantity} onChange={(e) => setQuantity(Math.max(1, Number(e.target.value) || 1))} className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-bold" />
+
+              <label className="block">
+                <span className="text-[11px] font-bold text-slate-600 block mb-1">
+                  Jumlah Produk
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  step="1"
+                  value={jumlahProdukInput}
+                  onChange={(e) => setJumlahProdukInput(e.target.value)}
+                  placeholder="1"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
               </label>
             </div>
-          </div>
+
+            <label className="block">
+              <span className="text-[11px] font-bold text-slate-600 block mb-1">
+                Modal Awal (Opsional)
+              </span>
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
+                  Rp
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  step="1"
+                  value={modalAwalInput}
+                  onChange={(e) => setModalAwalInput(e.target.value)}
+                  placeholder="0"
+                  className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+            </label>
+
+            <button
+              type="submit"
+              className="w-full py-3 rounded-xl bg-pakujang-btn text-white text-xs font-bold shadow-md flex items-center justify-center gap-2 active:scale-[0.99] transition"
+            >
+              <Calculator className="w-4 h-4" />
+              Jumlahkan
+            </button>
+          </form>
 
           <div className="bg-[#14532D] text-white rounded-[24px] p-5 shadow-lg">
             <p className="text-xs text-lime-100">Total Kalkulasi</p>
-            <p className="text-3xl font-extrabold mt-1">{formatRupiah(unitPrice * quantity)}</p>
-            <div className="border-t border-white/15 mt-3 pt-3 flex justify-between text-xs">
-              <span>{quantity} {calcUnit} × {formatRupiah(unitPrice)}</span>
-              <span className="font-bold">{buyerScheme}</span>
+            <p className="text-3xl font-extrabold mt-1">{formatRupiah(calcResult.total)}</p>
+            <div className="border-t border-white/15 mt-3 pt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-lime-50">
+                {calcResult.productName} • Ukuran {calcResult.sizeLabel}
+              </span>
+              <span className="font-bold">
+                {calcResult.jumlah} × {formatRupiah(calcResult.hargaProduk)}{calcResult.modalAwal > 0 ? ` - ${formatRupiah(calcResult.modalAwal)}` : ''}
+              </span>
             </div>
           </div>
         </div>
@@ -390,10 +588,63 @@ export const OwnerProductsScreen: React.FC<OwnerProductsScreenProps> = ({
               </div>
               <button type="button" onClick={() => setShowForm(false)} className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center"><X className="w-4 h-4" /></button>
             </div>
-            <label className="border-2 border-dashed border-emerald-300 bg-[#F4F9F4] rounded-2xl min-h-28 flex items-center justify-center cursor-pointer overflow-hidden">
-              {photo ? <img src={photo} alt="Foto produk" className="w-full h-32 object-cover" /> : <div className="text-center py-5"><Camera className="w-7 h-7 text-emerald-700 mx-auto" /><p className="text-xs font-bold mt-1">Upload Foto Produk</p></div>}
-              <input type="file" accept="image/*" onChange={handlePhoto} className="hidden" />
-            </label>
+            <div className="space-y-2">
+              <p className="text-[10px] font-bold text-slate-600 uppercase mb-1">Foto Produk (maks 4)</p>
+              <div className="grid grid-cols-2 gap-2">
+                {[0, 1, 2, 3].map((slotIndex) => (
+                  <div
+                    key={slotIndex}
+                    className="relative border-2 border-dashed rounded-2xl bg-[#F4F9F4] min-h-[120px] flex flex-col items-center justify-center cursor-pointer overflow-hidden group hover:border-emerald-300"
+                  >
+                    {photos[slotIndex] ? (
+                      <>
+                        <img
+                          src={photos[slotIndex]}
+                          alt={`Foto ${slotIndex + 1}`}
+                          className="w-full h-24 object-cover"
+                        />
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRemovePhoto(slotIndex);
+                          }}
+                          className="absolute top-1 right-1 w-5 h-5 rounded-full bg-red-500 text-white flex items-center justify-center text-xs"
+                          aria-label={`Hapus foto ${slotIndex + 1}`}
+                        >
+                          <X className="w-2.5 h-2.5" />
+                        </button>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => handlePhotoChange(slotIndex, e)}
+                          className="hidden"
+                        />
+                        <p className="text-[10px] text-slate-500 mt-1">Ganti foto {slotIndex + 1}</p>
+                      </>
+                    ) : (
+                      <>
+                        <Camera className="w-5 h-5 text-emerald-600 mb-1" />
+                        <p className="text-[10px] font-bold text-emerald-700">
+                          Upload Foto {slotIndex + 1}
+                        </p>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => handlePhotoChange(slotIndex, e)}
+                          className="hidden"
+                        />
+                      </>
+                    )}
+                  </div>
+                ))}
+              </div>
+              {photos.length > 0 && (
+                <p className="text-[10px] text-slate-400 mt-1">
+                  {photos.filter(Boolean).length} foto terpilih
+                </p>
+              )}
+            </div>
             <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="Nama Produk" className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold" />
             <select
               value={formCategory}
@@ -604,9 +855,6 @@ export const OwnerProductsScreen: React.FC<OwnerProductsScreenProps> = ({
                 type="button"
                 onClick={() => {
                   onDeleteProduct(deletingProduct.id);
-                  if (calcProductId === deletingProduct.id) {
-                    setCalcProductId(products.find((product) => product.id !== deletingProduct.id)?.id || '');
-                  }
                   setDeletingProduct(null);
                 }}
                 className="py-2.5 rounded-xl bg-red-600 text-white text-xs font-bold"
@@ -620,3 +868,6 @@ export const OwnerProductsScreen: React.FC<OwnerProductsScreenProps> = ({
     </div>
   );
 };
+
+
+

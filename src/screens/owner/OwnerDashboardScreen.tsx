@@ -4,7 +4,7 @@ import {
   BarChart3,
   Package,
   Calculator,
-  Hammer,
+  NotebookPen,
   BadgeCheck,
   Truck,
   Plus,
@@ -63,7 +63,7 @@ export const OwnerDashboardScreen: React.FC<OwnerDashboardScreenProps> = ({
     { label: 'Ringkasan Laporan', note: 'Omzet & transaksi', icon: BarChart3, action: () => onNavigateTab('reports') },
     { label: 'Kelola Produk', note: `${products.length} produk`, icon: Package, action: () => onNavigateTab('products') },
     { label: 'Kalkulasi Harga', note: 'Multi-skema harga', icon: Calculator, action: onOpenCalculator },
-    { label: 'Antrean Produksi', note: `${pending} perlu diproses`, icon: Hammer, action: () => onNavigateTab('orders') },
+    { label: 'Antrean Produksi', note: `${pending} perlu diproses`, icon: NotebookPen, action: () => onNavigateTab('orders') },
     { label: 'ACC Retur & Komplain', note: `${returns} menunggu ACC`, icon: BadgeCheck, action: () => onNavigateTab('returns') },
     { label: 'Pesanan & Pengantar', note: 'Atur kurir & status', icon: Truck, action: () => onNavigateTab('orders') },
   ];
@@ -75,7 +75,7 @@ export const OwnerDashboardScreen: React.FC<OwnerDashboardScreenProps> = ({
           <div>
             <span className="text-[11px] font-semibold text-lime-100">Dashboard Pengelola</span>
             <h1 className="text-xl font-extrabold mt-1 leading-tight">
-              Halo, Pak Ujang
+              Halo, F★TIH TANGGOK
               <span className="block text-sm font-semibold text-lime-100 mt-0.5">Pengelola UMKM</span>
             </h1>
           </div>

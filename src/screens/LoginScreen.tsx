@@ -461,7 +461,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             <div>
               <h1 className="text-lg font-extrabold leading-tight">Daftar Akun Pembeli</h1>
               <p className="text-[11px] text-lime-100 mt-0.5">
-                Pesan alat tangkap ikan langsung dari Pak Ujang
+                Pesan alat tangkap ikan langsung dari F★TIH TANGGOK
               </p>
             </div>
           </div>
@@ -594,20 +594,25 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   return (
     <div className="login-screen-enter flex-1 flex flex-col bg-[#F4F9F4]">
       {/* Curved Green Hero */}
-      <div className="login-hero-enter bg-pakujang-header pt-8 pb-16 px-6 rounded-b-[42px] text-white relative overflow-hidden">
+      <div className="login-hero-enter bg-pakujang-header pt-7 pb-8 px-5 rounded-b-[36px] text-white relative overflow-hidden">
         <div className="absolute -right-10 -top-10 w-40 h-40 rounded-full bg-lime-400/15 blur-xl" />
         <div className="absolute -left-10 bottom-0 w-32 h-32 rounded-full bg-emerald-950/20 blur-lg" />
 
-        <BrandLogo />
-
-        <div className="mt-6">
-          <h1 className="text-[26px] font-extrabold leading-tight tracking-tight">
-            Usaha kecil,
-            <br />
-            Langkah besar.
+        <div className="relative z-10 flex items-center gap-4">
+          <BrandLogo />
+          <div
+            aria-hidden="true"
+            className="w-px self-stretch my-1 bg-gradient-to-b from-white/10 via-white/35 to-white/10 shrink-0"
+          />
+          <h1 className="min-w-0 flex-1 text-left text-[19px] sm:text-[21px] font-extrabold leading-[1.2] tracking-tight">
+            <span className="block text-white/95">Usaha kecil,</span>
+            <span className="block text-lime-200 mt-0.5">Langkah besar.</span>
           </h1>
-          <p className="text-xs text-lime-100/90 mt-2 font-medium">
-            Pusat Tangguk, Kerontong, Keranjang Ikan & Jaring Berkualitas
+        </div>
+
+        <div className="relative z-10 mt-5 rounded-2xl bg-white/10 border border-white/15 px-3.5 py-2 text-center">
+          <p className="text-[11px] text-lime-50/95 font-medium leading-snug">
+            Pusat Tangguk, Kerontong, Keranjang Ikan &amp; Jaring Berkualitas
           </p>
         </div>
       </div>
